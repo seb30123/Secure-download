@@ -252,14 +252,14 @@ def run(url, filename, skip_download, cookies, referer, user_agent):
 
     # Metadata
     try:
-        from scanners.metadata_extractor import MetadataExtractor
+        from scanners.metadata_analyzer import MetadataExtractor
         report["scanners"]["metadata"] = MetadataExtractor(TARGET).extract()
     except Exception as e:
         report["scanners"]["metadata"] = {"error": str(e)}
 
     # Behavioral (strace)
     try:
-        from scanners.behavioral_analyzer import BehavioralAnalyzer
+        from scanners.behavioral import BehavioralAnalyzer
         report["scanners"]["behavioral"] = BehavioralAnalyzer(TARGET).analyze()
     except Exception as e:
         report["scanners"]["behavioral"] = {"error": str(e)}
