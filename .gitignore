@@ -1,1 +1,54 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+.eggs/
+venv/
+.venv/
+env/
+
+# Secrets / clés API
+.env
+*.env
+config.local.py
+secrets.py
+
+# Docker
+*.tar
+
+# Logs
+*.log
+nohup.out
+/tmp/
+
+# Base de données
+*.db
+*.sqlite
+*.sqlite3
+~/.securedownload/
+
+# OS
+.DS_Store
+Thumbs.db
+.directory
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# YARA rules (trop volumineuses, à télécharger séparément)
+sandbox/rules/*.yar
+sandbox/rules/*.yara
+!sandbox/rules/malware_generic.yar
+!sandbox/rules/.gitkeep
 sandbox/key
+
+# ClamAV database
+/var/lib/clamav/
