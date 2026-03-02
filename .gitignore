@@ -49,6 +49,6 @@ sandbox/rules/*.yara
 !sandbox/rules/malware_generic.yar
 !sandbox/rules/.gitkeep
 sandbox/key
-
+sandbox/key.pub
 # ClamAV database
 /var/lib/clamav/
