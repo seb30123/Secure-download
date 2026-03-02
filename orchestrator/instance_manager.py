@@ -145,8 +145,13 @@ class InstanceManager:
 
         security_opts = ["no-new-privileges:true"]
         if self._seccomp_path:
-            security_opts.append(f"seccomp={self._seccomp_path}")
-            logger.info(f"[{download_id}] Seccomp activé: {self._seccomp_path}")
+            try:
+                with open(self._seccomp_path) as f:
+                    seccomp_json = f.read().strip()
+                security_opts.append(f"seccomp={seccomp_json}")
+                logger.info(f"[{download_id}] Seccomp activé ({self._seccomp_path})")
+            except Exception as e:
+                logger.warning(f"[{download_id}] Seccomp non appliqué: {e}")
 
         container = self.client.containers.run(
             image=settings.SANDBOX_IMAGE,
