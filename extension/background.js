@@ -124,6 +124,12 @@ browser.downloads.onCreated.addListener(async (item) => {
   if (!item.url || item.url.startsWith("data:")) return;
   if (item.url.startsWith("blob:moz-extension://")) return;
 
+  // Blob URL d'un autre site (ex: github.com) — impossible à fetcher cross-origin
+  if (item.url.startsWith("blob:") && !item.url.startsWith("blob:moz-extension://")) {
+    console.log(`[SecureDownload] Blob URL externe ignorée (non interceptable): ${item.url}`);
+    return;
+  }
+
   const normUrl = normalizeUrl(item.url);
   if (processingUrls.has(normUrl)) {
     try { await browser.downloads.cancel(item.id); await browser.downloads.erase({ id: item.id }); } catch (e) {}
