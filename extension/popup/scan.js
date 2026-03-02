@@ -2,6 +2,7 @@
 
 const ORCHESTRATOR = "http://localhost:8765";
 const POLL_INTERVAL = 1500;
+const MAX_404 = 20; // apres 20 x 404 consecutifs → erreur
 
 const params     = new URLSearchParams(window.location.search);
 const downloadId = params.get("id");
@@ -15,7 +16,9 @@ if (!downloadId) {
   pollStatus();
 }
 
-let pollTimer = null;
+let pollTimer   = null;
+let notFoundCount = 0;
+
 const statusMessages = {
   created:     "Creation du sandbox...",
   downloading: "Reception du fichier...",
@@ -28,6 +31,23 @@ const statusMessages = {
 async function pollStatus() {
   try {
     const res = await fetch(`${ORCHESTRATOR}/report/${downloadId}`);
+
+    // 404 persistant = upload jamais arrivé
+    if (res.status === 404) {
+      notFoundCount++;
+      if (notFoundCount >= MAX_404) {
+        showError(
+          "L'upload n'a pas atteint l'orchestrateur.\n" +
+          "Cause probable : session expirée sur le site, ou erreur réseau.\n" +
+          "Reconnectez-vous sur le site puis réessayez."
+        );
+        return;
+      }
+      pollTimer = setTimeout(pollStatus, POLL_INTERVAL);
+      return;
+    }
+
+    notFoundCount = 0; // reset si on obtient une vraie réponse
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
 
@@ -71,50 +91,50 @@ function renderReport(report) {
   const scanners = report.scanners || {};
 
   function sc(name, fn) {
-    const { cls, text } = fn();
+    const r = fn();
     const card = document.createElement("div");
     card.className = "scanner-card";
-    card.innerHTML = `<div class="sc-name">${name}</div><div class="sc-result ${cls}">${text}</div>`;
+    card.innerHTML = `<div class="sc-name">${name}</div><div class="sc-result ${r.cls}">${r.text}</div>`;
     grid.appendChild(card);
   }
 
-  sc("VIRUSTOTAL", () => {
+  sc("VIRUSTOTAL", function() {
     const vt = scanners.virustotal;
-    if (!vt || vt.error) return { cls: "sc-na", text: vt && vt.error && vt.error.includes("manquante") ? "Cle manquante" : "Non disponible" };
+    if (!vt || vt.error) return { cls: "sc-na", text: (vt && vt.error && vt.error.includes("manquante")) ? "Cle manquante" : "Non disponible" };
     if (vt.malicious > 0) return { cls: "sc-infected", text: `${vt.malicious} detection(s)` };
     return { cls: "sc-clean", text: "Aucune detection" };
   });
 
-  sc("MALWAREBAZAAR", () => {
+  sc("MALWAREBAZAAR", function() {
     const mb = scanners.malwarebazaar;
     if (!mb || mb.error) return { cls: "sc-na", text: "N/A" };
     if (mb.found) return { cls: "sc-infected", text: mb.tags ? mb.tags.join(", ") : "Connu" };
     return { cls: "sc-clean", text: "N/A" };
   });
 
-  sc("HYBRIDANALYSIS", () => {
+  sc("HYBRIDANALYSIS", function() {
     const ha = scanners.hybrid_analysis;
-    if (!ha || ha.error) return { cls: "sc-na", text: ha && ha.error && ha.error.includes("manquante") ? "Cle manquante" : "Non disponible" };
+    if (!ha || ha.error) return { cls: "sc-na", text: (ha && ha.error && ha.error.includes("manquante")) ? "Cle manquante" : "Non disponible" };
     if (ha.malicious) return { cls: "sc-infected", text: `Score ${ha.threat_score || "?"}` };
     return { cls: "sc-clean", text: "Aucune menace" };
   });
 
-  sc("CLAMAV", () => {
+  sc("CLAMAV", function() {
     const c = scanners.clamav;
     if (!c || c.error) return { cls: "sc-na", text: "Non disponible" };
     return c.infected ? { cls: "sc-infected", text: c.virus_name || "Infecte" } : { cls: "sc-clean", text: "Propre" };
   });
 
-  sc("YARA", () => {
+  sc("YARA", function() {
     const y = scanners.yara;
     if (!y) return { cls: "sc-na", text: "N/A" };
     if (y.warning) return { cls: "sc-na", text: "Aucune regle" };
-    if (y.error) return { cls: "sc-na", text: "Non disponible" };
+    if (y.error)   return { cls: "sc-na", text: "Non disponible" };
     if (y.infected || (y.matches && y.matches.length > 0)) return { cls: "sc-infected", text: `${y.matches ? y.matches.length : 1} regle(s)` };
     return { cls: "sc-clean", text: "Aucune correspondance" };
   });
 
-  sc("STATIQUE", () => {
+  sc("STATIQUE", function() {
     const s = scanners.static;
     if (!s || s.error) return { cls: "sc-na", text: "Non disponible" };
     const warns = (s.suspicious_strings ? s.suspicious_strings.length : 0) + (s.suspicious_sections ? s.suspicious_sections.length : 0);
@@ -123,24 +143,24 @@ function renderReport(report) {
     return { cls: "sc-clean", text: "Normal" };
   });
 
-  sc("PE / EXE", () => {
+  sc("PE / EXE", function() {
     const pe = scanners.pe;
     if (!pe || pe.error) return { cls: "sc-na", text: "Non PE" };
     if (pe.packed || pe.suspicious) return { cls: "sc-warn", text: pe.packed ? "Packe" : "Suspect" };
     return { cls: "sc-clean", text: pe.is_dll ? "DLL" : "EXE" };
   });
 
-  sc("OFFICE", () => {
+  sc("OFFICE", function() {
     const o = scanners.office;
     if (!o || o.error) return { cls: "sc-na", text: "Non Office" };
-    if (o.auto_exec) return { cls: "sc-infected", text: "Macro auto-exec" };
-    if (o.has_macros) return { cls: "sc-warn", text: "Macros presentes" };
+    if (o.auto_exec)   return { cls: "sc-infected", text: "Macro auto-exec" };
+    if (o.has_macros)  return { cls: "sc-warn",     text: "Macros presentes" };
     return { cls: "sc-clean", text: "Sans macro" };
   });
 
-  sc("PDF", () => {
+  sc("PDF", function() {
     const p = scanners.pdf;
-    if (!p || p.error) return { cls: "sc-na", text: "Non PDF" };
+    if (!p || p.error)              return { cls: "sc-na",       text: "Non PDF" };
     if (p.javascript || p.auto_action) return { cls: "sc-infected", text: p.javascript ? "JavaScript" : "Auto-action" };
     return { cls: "sc-clean", text: "Sans script" };
   });
@@ -148,29 +168,28 @@ function renderReport(report) {
   const extraDetails = document.getElementById("extraDetails");
   const toggleBtn    = document.getElementById("toggleDetails");
 
-  const st = scanners.static || {};
+  const st   = scanners.static || {};
   const iocList = document.getElementById("iocList");
   const iocs = st.suspicious_strings || [];
   iocList.innerHTML = iocs.length
-    ? iocs.map(s => `<span class="tag yellow">${s}</span>`).join(" ")
+    ? iocs.map(function(s){ return `<span class="tag yellow">${s}</span>`; }).join(" ")
     : `<span class="tag green">Aucun indicateur suspect detecte</span>`;
 
-  const hashes = report.hashes || {};
+  const hashes   = report.hashes || {};
   const hashRows = document.getElementById("hashRows");
   hashRows.innerHTML = "";
   [["MD5", hashes.md5], ["SHA1", hashes.sha1], ["SHA256", hashes.sha256]].forEach(function(pair) {
-    const label = pair[0]; const val = pair[1];
-    if (!val) return;
+    if (!pair[1]) return;
     const row = document.createElement("div");
     row.className = "hash-row";
-    row.innerHTML = `<span class="hl">${label}</span><span class="hash-val">${val}</span><button class="cpbtn" data-hash="${val}">copier</button>`;
+    row.innerHTML = `<span class="hl">${pair[0]}</span><span class="hash-val">${pair[1]}</span><button class="cpbtn" data-hash="${pair[1]}">copier</button>`;
     hashRows.appendChild(row);
   });
 
-  const meta = scanners.metadata || {};
-  const metaDiv = document.getElementById("metaContent");
+  const meta     = scanners.metadata || {};
+  const metaDiv  = document.getElementById("metaContent");
   const metaFields = ["FileType","MIMEType","Author","Creator","Software","CreateDate","ModifyDate","OriginalFilename"];
-  const metaLines = metaFields.filter(function(k){ return meta[k]; }).map(function(k){ return `<b>${k}:</b> ${meta[k]}`; });
+  const metaLines  = metaFields.filter(function(k){ return meta[k]; }).map(function(k){ return `<b>${k}:</b> ${meta[k]}`; });
   metaDiv.innerHTML = metaLines.length ? metaLines.join("<br>") : "Aucune metadonnee notable";
 
   document.getElementById("entropyInfo").textContent =
@@ -206,42 +225,31 @@ function renderReport(report) {
 
 async function downloadFile(verdict) {
   const btn = document.getElementById("btnDownload");
-  btn.disabled  = true;
+  btn.disabled    = true;
   btn.textContent = "Telechargement...";
-
   try {
     const res = await fetch(`${ORCHESTRATOR}/download/${downloadId}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
     const blob    = await res.blob();
     const blobUrl = URL.createObjectURL(blob);
     const fname   = decodeURIComponent(filename);
-
-    const dlId = await browser.downloads.download({
-      url:      blobUrl,
-      filename: fname,
-      saveAs:   true,
-    });
-
+    const dlId    = await browser.downloads.download({ url: blobUrl, filename: fname, saveAs: true });
     const checkDone = setInterval(async function() {
       const items = await browser.downloads.search({ id: dlId });
       if (!items.length) { clearInterval(checkDone); return; }
-      const state = items[0].state;
-      if (state === "complete" || state === "interrupted") {
+      if (items[0].state === "complete" || items[0].state === "interrupted") {
         clearInterval(checkDone);
         URL.revokeObjectURL(blobUrl);
       }
     }, 500);
-
-    btn.textContent  = "Fichier telecharge avec succes";
+    btn.textContent      = "Fichier telecharge avec succes";
     btn.style.background = "#0a2018";
     btn.style.border     = "1px solid #1a7f37";
     btn.style.color      = "#3fb950";
-
   } catch (e) {
     btn.disabled    = false;
     btn.textContent = "Telecharger le fichier";
-    alert("Erreur lors du telechargement : " + e.message);
+    alert("Erreur : " + e.message);
   }
 }
 

@@ -2,9 +2,10 @@
 
 const ORCHESTRATOR = "http://127.0.0.1:8765";
 
-const capturedRequests = {};
+const capturedRequests = {};   // POST body capture
+const recentCdnUrls    = [];   // GET CDN URLs (pour matcher les blobs GitHub)
 const processingUrls   = new Set();
-const pendingNotifs    = new Map(); // download_id → interval pour notif finale
+const pendingNotifs    = new Map();
 
 let activeScans = 0;
 function updateBadge() {
@@ -35,41 +36,28 @@ function uuidv4() {
   });
 }
 
-// ── Notification finale (poll en arrière-plan) ────────────────────────────────
+// ── Notification finale ───────────────────────────────────────────────────────
 function startFinalNotifPoller(downloadId, filename) {
   if (pendingNotifs.has(downloadId)) return;
-
   const interval = setInterval(async () => {
     try {
       const res  = await fetch(`${ORCHESTRATOR}/report/${downloadId}`);
       if (!res.ok) return;
       const data = await res.json();
       if (!data.ready) return;
-
       clearInterval(interval);
       pendingNotifs.delete(downloadId);
-
-      const verdict = data.report?.verdict || "UNKNOWN";
-      const score   = data.report?.score ?? 0;
-      const icons   = { CLEAN: "✅", SUSPICIOUS: "⚠️", MALICIOUS: "🚨" };
-      const msgs    = {
-        CLEAN:      `Fichier sûr (score ${score}/100)`,
-        SUSPICIOUS: `Fichier suspect — vérifiez (score ${score}/100)`,
-        MALICIOUS:  `⚠️ FICHIER DANGEREUX — score ${score}/100`,
-      };
-
-      browser.notifications.create(`final_${downloadId}`, {
-        type:    "basic",
-        iconUrl: "icons/icon48.png",
-        title:   `SecureDownload — ${icons[verdict] || "❓"} ${verdict}`,
-        message: `${decodeURIComponent(filename)}\n${msgs[verdict] || "Analyse terminée"}`,
+      const verdict = data.report && data.report.verdict ? data.report.verdict : "UNKNOWN";
+      const score   = data.report && data.report.score != null ? data.report.score : 0;
+      const icons   = { CLEAN: "OK", SUSPICIOUS: "SUSPECT", MALICIOUS: "DANGEREUX" };
+      browser.notifications.create("final_" + downloadId, {
+        type: "basic", iconUrl: "icons/icon48.png",
+        title: "SecureDownload — " + (icons[verdict] || verdict),
+        message: decodeURIComponent(filename) + " — Score: " + score + "/100",
       });
     } catch (e) {}
   }, 2000);
-
   pendingNotifs.set(downloadId, interval);
-
-  // Arrêt automatique après 10 minutes
   setTimeout(() => {
     if (pendingNotifs.has(downloadId)) {
       clearInterval(pendingNotifs.get(downloadId));
@@ -78,26 +66,45 @@ function startFinalNotifPoller(downloadId, filename) {
   }, 600000);
 }
 
-// ── Détection HTML (session expirée) ─────────────────────────────────────────
+// ── Détection HTML ────────────────────────────────────────────────────────────
 function looksLikeHTML(buffer) {
   const head = new Uint8Array(buffer.slice(0, 512));
   const text = new TextDecoder("utf-8", { fatal: false }).decode(head).trimStart().toLowerCase();
   return text.startsWith("<!doctype") || text.startsWith("<html") ||
-         text.startsWith("<?xml") || text.includes("<head>") ||
-         text.includes("<body") || text.includes("not authorized") ||
-         text.includes("unauthorized") || text.includes("access denied");
+         text.startsWith("<?xml")     || text.includes("<head>") ||
+         text.includes("<body")       || text.includes("not authorized") ||
+         text.includes("unauthorized")|| text.includes("access denied");
 }
 
-// ── Capture POST body ─────────────────────────────────────────────────────────
+// ── URLs CDN qui correspondent à des fichiers GitHub ─────────────────────────
+function isGitHubCdnUrl(url) {
+  try {
+    const h = new URL(url).hostname;
+    return h === "objects.githubusercontent.com"   ||
+           h === "codeload.github.com"             ||
+           h === "github-releases.githubusercontent.com" ||
+           h.endsWith(".githubusercontent.com");
+  } catch (e) { return false; }
+}
+
+// ── Capture des requêtes réseau ───────────────────────────────────────────────
 browser.webRequest.onBeforeRequest.addListener(
   (details) => {
-    if (details.method !== "POST") return;
-    capturedRequests[details.requestId] = {
-      url:      details.url,
-      formData: details.requestBody?.formData || null,
-      rawBody:  details.requestBody?.raw      || null,
-      ts:       Date.now(),
-    };
+    // Capturer les POST pour replay
+    if (details.method === "POST") {
+      capturedRequests[details.requestId] = {
+        url:      details.url,
+        formData: details.requestBody && details.requestBody.formData ? details.requestBody.formData : null,
+        rawBody:  details.requestBody && details.requestBody.raw      ? details.requestBody.raw      : null,
+        ts:       Date.now(),
+      };
+    }
+    // Capturer les GET vers les CDN GitHub (pour associer aux blobs)
+    if (details.method === "GET" && isGitHubCdnUrl(details.url)) {
+      recentCdnUrls.push({ url: details.url, tabId: details.tabId, ts: Date.now() });
+      // Garder seulement les 20 dernières entrées
+      if (recentCdnUrls.length > 20) recentCdnUrls.shift();
+    }
   },
   { urls: ["<all_urls>"] },
   ["requestBody"]
@@ -116,17 +123,50 @@ setInterval(() => {
   const now = Date.now();
   for (const id of Object.keys(capturedRequests))
     if (now - capturedRequests[id].ts > 30000) delete capturedRequests[id];
+  // Nettoyer les CDN URLs de plus de 10 secondes
+  while (recentCdnUrls.length > 0 && now - recentCdnUrls[0].ts > 10000)
+    recentCdnUrls.shift();
 }, 10000);
 
 
-// ── Intercepter les téléchargements ───────────────────────────────────────────
-browser.downloads.onCreated.addListener(async (item) => {
+// ── Traitement d'un téléchargement ───────────────────────────────────────────
+async function processDownload(item) {
   if (!item.url || item.url.startsWith("data:")) return;
   if (item.url.startsWith("blob:moz-extension://")) return;
 
-  // Blob URL d'un autre site (ex: github.com) — impossible à fetcher cross-origin
-  if (item.url.startsWith("blob:") && !item.url.startsWith("blob:moz-extension://")) {
-    console.log(`[SecureDownload] Blob URL externe ignorée (non interceptable): ${item.url}`);
+  // Blob URL externe (ex: GitHub)
+  if (item.url.startsWith("blob:")) {
+    const isFromGitHub = item.url.startsWith("blob:https://github.com") ||
+                         (item.referrer && item.referrer.includes("github.com"));
+
+    let realUrl = null;
+
+    // Stratégie 1 : chercher une URL CDN GitHub récente (< 3 secondes)
+    if (isFromGitHub) {
+      const now = Date.now();
+      for (let i = recentCdnUrls.length - 1; i >= 0; i--) {
+        if (now - recentCdnUrls[i].ts < 3000) {
+          realUrl = recentCdnUrls[i].url;
+          console.log("[SecureDownload] Blob GitHub → CDN URL trouvée: " + realUrl);
+          break;
+        }
+      }
+    }
+
+    // Stratégie 2 : utiliser finalUrl si disponible et valide
+    if (!realUrl && item.finalUrl && item.finalUrl.startsWith("http") && item.finalUrl !== item.url) {
+      realUrl = item.finalUrl;
+      console.log("[SecureDownload] Blob → finalUrl: " + realUrl);
+    }
+
+    if (realUrl) {
+      try { await browser.downloads.cancel(item.id); await browser.downloads.erase({ id: item.id }); } catch(e) {}
+      // Attendre que le CDN ait bien reçu la requête avant de re-fetcher
+      await sleep(300);
+      await processDownload(Object.assign({}, item, { url: realUrl, _fromBlob: true }));
+    } else {
+      console.log("[SecureDownload] Blob URL sans URL réelle — ignorée");
+    }
     return;
   }
 
@@ -137,10 +177,13 @@ browser.downloads.onCreated.addListener(async (item) => {
   }
   if (isDomainWhitelisted(item.url)) return;
 
-  try { await browser.downloads.cancel(item.id); await browser.downloads.erase({ id: item.id }); } catch (e) {}
+  // Ne pas annuler si on vient d'un blob (pas de vrai download en cours)
+  if (!item._fromBlob) {
+    try { await browser.downloads.cancel(item.id); await browser.downloads.erase({ id: item.id }); } catch (e) {}
+  }
 
   const filename = extractFilename(item);
-  console.log(`[SecureDownload] Intercepté: ${filename}`);
+  console.log("[SecureDownload] Intercepté: " + filename);
 
   processingUrls.add(normUrl);
   activeScans++;
@@ -148,106 +191,98 @@ browser.downloads.onCreated.addListener(async (item) => {
 
   const downloadId = uuidv4();
 
-  browser.notifications.create(`notif_${Date.now()}`, {
+  browser.notifications.create("notif_" + Date.now(), {
     type: "basic", iconUrl: "icons/icon48.png",
-    title: "🔍 SecureDownload",
-    message: `${filename} — Analyse en cours…`,
+    title: "SecureDownload — Analyse en cours",
+    message: filename + "...",
   });
 
-  // Ouvrir la popup immédiatement
   browser.windows.create({
-    url:    browser.runtime.getURL(`popup/scan.html?id=${downloadId}&filename=${encodeURIComponent(filename)}`),
+    url:    browser.runtime.getURL("popup/scan.html?id=" + downloadId + "&filename=" + encodeURIComponent(filename)),
     type:   "popup",
     width:  560,
     height: 750,
   });
 
-  // Lancer le poller de notification finale en arrière-plan
   startFinalNotifPoller(downloadId, filename);
 
   try {
     let bytes;
+    let captured = null;
 
-    if (item.url.startsWith("blob:")) {
-      const blob = await fetch(item.url).then(r => r.blob());
-      bytes = await blob.arrayBuffer();
-    } else {
-      let captured = null;
-      for (let i = 0; i < 20; i++) {
-        captured = Object.values(capturedRequests).find(
-          r => normalizeUrl(r.url) === normUrl && (r.formData || r.rawBody)
-        );
-        if (captured) break;
-        await sleep(50);
-      }
-
-      let fetchOptions = { credentials: "include" };
-
-      if (captured?.formData) {
-        const body = new FormData();
-        for (const [k, vals] of Object.entries(captured.formData))
-          for (const v of vals) body.append(k, v);
-        fetchOptions.method = "POST";
-        fetchOptions.body   = body;
-        console.log(`[SecureDownload] Replay POST formData`);
-      } else if (captured?.rawBody?.length > 0) {
-        const parts  = captured.rawBody.map(p => p.bytes || new ArrayBuffer(0));
-        const total  = parts.reduce((a, b) => a + b.byteLength, 0);
-        const merged = new Uint8Array(total);
-        let off = 0;
-        for (const p of parts) { merged.set(new Uint8Array(p), off); off += p.byteLength; }
-        fetchOptions.method = "POST";
-        fetchOptions.body   = merged;
-        console.log(`[SecureDownload] Replay POST rawBody`);
-      } else {
-        fetchOptions.method = "GET";
-        console.warn(`[SecureDownload] Fallback GET`);
-      }
-
-      let res = null;
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        try {
-          res = await fetch(item.url, fetchOptions);
-          if (res.ok) break;
-          if (attempt < 3) await sleep(500 * attempt);
-        } catch (e) {
-          if (attempt === 3) throw e;
-          await sleep(500 * attempt);
-        }
-      }
-      if (!res?.ok) throw new Error(`HTTP ${res?.status}`);
-
-      bytes = await res.arrayBuffer();
-
-      const ct = res.headers.get("content-type") || "";
-      if (ct.includes("text/html") || looksLikeHTML(bytes)) {
-        const text = new TextDecoder().decode(bytes.slice(0, 2000));
-        const m = text.match(/message_error[^>]*>([^<]{5,80})/i) ||
-                  text.match(/<title>([^<]{5,60})<\/title>/i);
-        throw new Error(`Session expirée${m ? ` (${m[1].trim()})` : ""} — reconnectez-vous`);
-      }
-
-      console.log(`[SecureDownload] Reçu ${bytes.byteLength} bytes`);
+    // Chercher un POST capturé pour cette URL
+    for (let i = 0; i < 20; i++) {
+      captured = Object.values(capturedRequests).find(
+        r => normalizeUrl(r.url) === normUrl && (r.formData || r.rawBody)
+      );
+      if (captured) break;
+      await sleep(50);
     }
 
-    // ── Upload : base64 pour petits fichiers, binaire pour gros ──────────────
-    const CHUNK_THRESHOLD = 5 * 1024 * 1024; // 5 MB
+    let fetchOptions = { credentials: "include" };
 
+    if (captured && captured.formData) {
+      const body = new FormData();
+      for (const k of Object.keys(captured.formData))
+        for (const v of captured.formData[k]) body.append(k, v);
+      fetchOptions.method = "POST";
+      fetchOptions.body   = body;
+      console.log("[SecureDownload] Replay POST formData");
+    } else if (captured && captured.rawBody && captured.rawBody.length > 0) {
+      const parts  = captured.rawBody.map(p => p.bytes || new ArrayBuffer(0));
+      const total  = parts.reduce((a, b) => a + b.byteLength, 0);
+      const merged = new Uint8Array(total);
+      let off = 0;
+      for (const p of parts) { merged.set(new Uint8Array(p), off); off += p.byteLength; }
+      fetchOptions.method = "POST";
+      fetchOptions.body   = merged;
+      console.log("[SecureDownload] Replay POST rawBody");
+    } else {
+      fetchOptions.method = "GET";
+      console.log("[SecureDownload] Fallback GET");
+    }
+
+    let res = null;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        res = await fetch(item.url, fetchOptions);
+        if (res.ok) break;
+        if (attempt < 3) await sleep(500 * attempt);
+      } catch (e) {
+        if (attempt === 3) throw e;
+        await sleep(500 * attempt);
+      }
+    }
+    if (!res || !res.ok) throw new Error("HTTP " + (res ? res.status : "?"));
+
+    bytes = await res.arrayBuffer();
+
+    const ct = res.headers.get("content-type") || "";
+    if (ct.includes("text/html") || looksLikeHTML(bytes)) {
+      const text = new TextDecoder().decode(bytes.slice(0, 2000));
+      const m = text.match(/message_error[^>]*>([^<]{5,80})/i) ||
+                text.match(/<title>([^<]{5,60})<\/title>/i);
+      throw new Error("Session expirée" + (m ? " (" + m[1].trim() + ")" : "") + " — reconnectez-vous");
+    }
+
+    console.log("[SecureDownload] Recu " + bytes.byteLength + " bytes");
+
+    const CHUNK_THRESHOLD = 5 * 1024 * 1024;
     if (bytes.byteLength <= CHUNK_THRESHOLD) {
-      // Petit fichier : base64 classique
       await uploadBase64(bytes, filename, item.url, downloadId);
     } else {
-      // Gros fichier : upload binaire par chunks
       await uploadChunked(bytes, filename, item.url, downloadId);
     }
 
-    console.log(`[SecureDownload] Upload OK → ${downloadId}`);
+    console.log("[SecureDownload] Upload OK → " + downloadId);
 
   } catch (e) {
     console.error("[SecureDownload] Erreur:", e);
-    clearInterval(pendingNotifs.get(downloadId));
-    pendingNotifs.delete(downloadId);
-    browser.notifications.create(`err_${Date.now()}`, {
+    if (pendingNotifs.has(downloadId)) {
+      clearInterval(pendingNotifs.get(downloadId));
+      pendingNotifs.delete(downloadId);
+    }
+    browser.notifications.create("err_" + Date.now(), {
       type: "basic", iconUrl: "icons/icon48.png",
       title: "SecureDownload — Erreur",
       message: String(e.message).substring(0, 200),
@@ -257,38 +292,40 @@ browser.downloads.onCreated.addListener(async (item) => {
     activeScans = Math.max(0, activeScans - 1);
     updateBadge();
   }
-});
+}
+
+browser.downloads.onCreated.addListener(processDownload);
 
 
-// ── Upload base64 (fichiers ≤ 5 MB) ──────────────────────────────────────────
+// ── Upload base64 (fichiers <= 5 MB) ─────────────────────────────────────────
 async function uploadBase64(bytes, filename, url, downloadId) {
   const base64 = arrayBufferToBase64(bytes);
   let res = null;
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      res = await fetch(`${ORCHESTRATOR}/upload`, {
+      res = await fetch(ORCHESTRATOR + "/upload", {
         method:  "POST",
         headers: { "Content-Type": "application/json" },
-        body:    JSON.stringify({ filename, data: base64, url, download_id: downloadId }),
+        body:    JSON.stringify({ filename: filename, data: base64, url: url, download_id: downloadId }),
       });
       if (res.ok) return;
       if (attempt < 3) await sleep(1000 * attempt);
     } catch (e) {
-      if (attempt === 3) throw new Error(`Orchestrateur inaccessible: ${e.message}`);
+      if (attempt === 3) throw new Error("Orchestrateur inaccessible: " + e.message);
       await sleep(1000 * attempt);
     }
   }
-  throw new Error(`Orchestrateur HTTP ${res?.status}`);
+  throw new Error("Orchestrateur HTTP " + (res ? res.status : "?"));
 }
 
 
 // ── Upload binaire par chunks (fichiers > 5 MB) ───────────────────────────────
 async function uploadChunked(bytes, filename, url, downloadId) {
-  const CHUNK_SIZE  = 2 * 1024 * 1024; // 2 MB par chunk
+  const CHUNK_SIZE  = 2 * 1024 * 1024;
   const totalChunks = Math.ceil(bytes.byteLength / CHUNK_SIZE);
   const data        = new Uint8Array(bytes);
 
-  console.log(`[SecureDownload] Upload chunked: ${bytes.byteLength} bytes → ${totalChunks} chunks`);
+  console.log("[SecureDownload] Upload chunked: " + bytes.byteLength + " bytes → " + totalChunks + " chunks");
 
   for (let i = 0; i < totalChunks; i++) {
     const start  = i * CHUNK_SIZE;
@@ -308,16 +345,16 @@ async function uploadChunked(bytes, filename, url, downloadId) {
     let res = null;
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
-        res = await fetch(`${ORCHESTRATOR}/upload/chunk`, { method: "POST", body: form });
+        res = await fetch(ORCHESTRATOR + "/upload/chunk", { method: "POST", body: form });
         if (res.ok) break;
         if (attempt < 3) await sleep(500 * attempt);
       } catch (e) {
-        if (attempt === 3) throw new Error(`Chunk ${i} échoué: ${e.message}`);
+        if (attempt === 3) throw new Error("Chunk " + i + " echoue: " + e.message);
         await sleep(500 * attempt);
       }
     }
-    if (!res?.ok) throw new Error(`Chunk ${i}: HTTP ${res?.status}`);
-    console.log(`[SecureDownload] Chunk ${i+1}/${totalChunks} OK`);
+    if (!res || !res.ok) throw new Error("Chunk " + i + ": HTTP " + (res ? res.status : "?"));
+    console.log("[SecureDownload] Chunk " + (i+1) + "/" + totalChunks + " OK");
   }
 }
 
@@ -330,7 +367,7 @@ function arrayBufferToBase64(buffer) {
   let binary = "";
   const CHUNK = 8192;
   for (let i = 0; i < bytes.byteLength; i += CHUNK)
-    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
   return btoa(binary);
 }
 
@@ -345,7 +382,7 @@ function extractFilename(item) {
   }
   try {
     const name = new URL(item.url).pathname.split("/").pop().split("?")[0];
-    if (name?.includes(".")) return name;
+    if (name && name.includes(".")) return name;
   } catch (e) {}
   return "fichier_inconnu";
 }
