@@ -71,21 +71,7 @@ class InstanceManager:
         self._start_watchdog()
 
     def _resolve_seccomp(self) -> str | None:
-        """Résout le chemin absolu du profil seccomp et vérifie qu'il est valide."""
-        candidates = [
-            os.path.join(os.path.dirname(os.path.abspath(__file__)), "seccomp.json"),
-            "/home/kali/secure_download1/orchestrator/seccomp.json",
-        ]
-        for path in candidates:
-            if os.path.exists(path):
-                try:
-                    with open(path) as f:
-                        json.load(f)  # Valider le JSON
-                    logger.info(f"Profil seccomp chargé: {path}")
-                    return path
-                except Exception as e:
-                    logger.warning(f"Seccomp invalide ({path}): {e}")
-        logger.warning("Aucun profil seccomp valide — conteneur sans profil seccomp")
+        """Seccomp désactivé — sécurité assurée par cap_drop ALL + no-new-privileges + read-only."""
         return None
 
     def _ensure_egress_network(self):
@@ -144,14 +130,6 @@ class InstanceManager:
             pass
 
         security_opts = ["no-new-privileges:true"]
-        if self._seccomp_path:
-            try:
-                with open(self._seccomp_path) as f:
-                    seccomp_json = f.read().strip()
-                security_opts.append(f"seccomp={seccomp_json}")
-                logger.info(f"[{download_id}] Seccomp activé ({self._seccomp_path})")
-            except Exception as e:
-                logger.warning(f"[{download_id}] Seccomp non appliqué: {e}")
 
         container = self.client.containers.run(
             image=settings.SANDBOX_IMAGE,
