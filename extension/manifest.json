@@ -1,0 +1,31 @@
+{
+  "manifest_version": 2,
+  "name": "SecureDownload",
+  "version": "2.0.0",
+  "description": "Sandboxe et analyse chaque téléchargement avant qu'il touche votre disque.",
+  "permissions": [
+    "downloads",
+    "tabs",
+    "notifications",
+    "storage",
+    "webRequest",
+    "webRequestBlocking",
+    "webRequestFilterResponse",
+    "<all_urls>",
+    "http://127.0.0.1:8765/*"
+  ],
+  "background": {
+    "scripts": ["background.js"],
+    "persistent": true
+  },
+  "browser_action": {
+    "default_popup": "popup/dashboard.html",
+    "default_icon": { "48": "icons/icon48.png" }
+  },
+  "icons": { "48": "icons/icon48.png" },
+  "web_accessible_resources": [
+    "popup/scan.html",
+    "popup/history.html",
+    "popup/dashboard.html"
+  ]
+}

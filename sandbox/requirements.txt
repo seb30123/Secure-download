@@ -1,0 +1,4 @@
+requests==2.32.3
+yara-python==4.5.1
+pefile==2023.2.7
+python-magic==0.4.27
