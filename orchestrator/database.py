@@ -37,15 +37,16 @@ def init_db():
         """)
         # Migrations : ajouter les colonnes manquantes si la table existe déjà
         existing = [row[1] for row in c.execute("PRAGMA table_info(scans)").fetchall()]
-        if "file_type" not in existing:
-            c.execute("ALTER TABLE scans ADD COLUMN file_type TEXT")
-            logger.info("Migration DB : colonne file_type ajoutée")
-        if "size_bytes" not in existing:
-            c.execute("ALTER TABLE scans ADD COLUMN size_bytes INTEGER")
-            logger.info("Migration DB : colonne size_bytes ajoutée")
-        if "report_json" not in existing:
-            c.execute("ALTER TABLE scans ADD COLUMN report_json TEXT")
-            logger.info("Migration DB : colonne report_json ajoutée")
+        migrations = [
+            ("file_type",   "ALTER TABLE scans ADD COLUMN file_type TEXT"),
+            ("size_bytes",  "ALTER TABLE scans ADD COLUMN size_bytes INTEGER"),
+            ("report_json", "ALTER TABLE scans ADD COLUMN report_json TEXT"),
+            ("scanned_at",  "ALTER TABLE scans ADD COLUMN scanned_at TEXT"),
+        ]
+        for col, sql in migrations:
+            if col not in existing:
+                c.execute(sql)
+                logger.info(f"Migration DB : colonne {col} ajoutée")
         c.commit()
     logger.info(f"Base de données initialisée : {settings.DB_PATH}")
 
@@ -110,3 +111,29 @@ def clear_all():
     with _conn() as c:
         c.execute("DELETE FROM scans")
         c.commit()
+
+
+# ── Config persistante ────────────────────────────────────────────────────────
+
+def init_config_table(c):
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS config (
+            key   TEXT PRIMARY KEY,
+            value TEXT
+        )
+    """)
+
+def save_config(key: str, value: str):
+    with _conn() as c:
+        init_config_table(c)
+        c.execute("INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)", (key, value))
+        c.commit()
+
+def load_config(key: str, default: str = "") -> str:
+    try:
+        with _conn() as c:
+            init_config_table(c)
+            row = c.execute("SELECT value FROM config WHERE key=?", (key,)).fetchone()
+            return row["value"] if row else default
+    except Exception:
+        return default
