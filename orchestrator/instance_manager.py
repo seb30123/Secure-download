@@ -1,5 +1,6 @@
 import docker
 import json
+import os
 import subprocess
 import threading
 import time
@@ -64,19 +65,34 @@ class InstanceManager:
         self.client = docker.from_env()
         self.instances: dict = {}
         self._lock = threading.Lock()
+        self._seccomp_path = self._resolve_seccomp()
         self._ensure_egress_network()
         self._cleanup_orphans()
         self._start_watchdog()
 
-    # ── Réseau ────────────────────────────────────────────────────────────────
+    def _resolve_seccomp(self) -> str | None:
+        """Résout le chemin absolu du profil seccomp et vérifie qu'il est valide."""
+        candidates = [
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "seccomp.json"),
+            "/home/kali/secure_download1/orchestrator/seccomp.json",
+        ]
+        for path in candidates:
+            if os.path.exists(path):
+                try:
+                    with open(path) as f:
+                        json.load(f)  # Valider le JSON
+                    logger.info(f"Profil seccomp chargé: {path}")
+                    return path
+                except Exception as e:
+                    logger.warning(f"Seccomp invalide ({path}): {e}")
+        logger.warning("Aucun profil seccomp valide — conteneur sans profil seccomp")
+        return None
 
     def _ensure_egress_network(self):
         networks = [n.name for n in self.client.networks.list()]
         if settings.EGRESS_NETWORK not in networks:
             self.client.networks.create(
-                settings.EGRESS_NETWORK,
-                driver="bridge",
-                internal=False,
+                settings.EGRESS_NETWORK, driver="bridge", internal=False,
                 options={
                     "com.docker.network.bridge.enable_icc": "false",
                     "com.docker.network.bridge.enable_ip_masquerade": "true",
@@ -91,8 +107,6 @@ class InstanceManager:
             logger.info(f"Réseau coupé pour {container.name}")
         except Exception as e:
             logger.warning(f"Impossible de couper le réseau: {e}")
-
-    # ── Watchdog ──────────────────────────────────────────────────────────────
 
     def _start_watchdog(self):
         def watch():
@@ -115,27 +129,24 @@ class InstanceManager:
                                 self.instances[did]["error"] = f"Timeout ({settings.CONTAINER_TIMEOUT}s)"
         threading.Thread(target=watch, daemon=True).start()
 
-    # ── Instance ──────────────────────────────────────────────────────────────
-
     def create_instance(self, download_id: str, file_bytes: bytes = None) -> str:
-        # Si l'instance existe déjà (retry du background.js), on la réutilise
         with self._lock:
             if download_id in self.instances:
                 logger.info(f"[{download_id}] Instance déjà existante — réutilisation")
                 return self.instances[download_id]["container_id"]
 
-        # Supprimer un éventuel conteneur fantôme du même nom
         container_name = f"sandbox_{download_id}"
         try:
             old = self.client.containers.get(container_name)
             old.remove(force=True)
-            logger.info(f"[{download_id}] Conteneur fantôme supprimé avant recréation")
+            logger.info(f"[{download_id}] Conteneur fantôme supprimé")
         except docker.errors.NotFound:
             pass
-        except Exception as e:
-            logger.warning(f"[{download_id}] Suppression fantôme: {e}")
 
         security_opts = ["no-new-privileges:true"]
+        if self._seccomp_path:
+            security_opts.append(f"seccomp={self._seccomp_path}")
+            logger.info(f"[{download_id}] Seccomp activé: {self._seccomp_path}")
 
         container = self.client.containers.run(
             image=settings.SANDBOX_IMAGE,
@@ -169,16 +180,11 @@ class InstanceManager:
         logger.info(f"[{download_id}] Conteneur créé: {container.id[:12]}")
         return container.id
 
-    # ── Scan ──────────────────────────────────────────────────────────────────
-
-    def run_scan_from_bytes(
-        self, download_id: str, file_bytes: bytes, filename: str, url: str = ""
-    ):
-        # Éviter de relancer un scan déjà en cours ou terminé
+    def run_scan_from_bytes(self, download_id: str, file_bytes: bytes, filename: str, url: str = ""):
         with self._lock:
             inst = self.instances.get(download_id)
             if inst and inst["status"] in ("scanning", "cti_lookup", "done"):
-                logger.info(f"[{download_id}] Scan déjà en cours/terminé — ignoré")
+                logger.info(f"[{download_id}] Scan déjà en cours — ignoré")
                 return
 
         try:
@@ -188,7 +194,6 @@ class InstanceManager:
                 self.instances[download_id]["filename"]   = filename
                 self.instances[download_id]["file_bytes"] = file_bytes
 
-            # Écriture dans le conteneur via stdin
             proc = subprocess.run(
                 ["docker", "exec", "-i", f"sandbox_{download_id}",
                  "sh", "-c", "cat > /sandbox/workdir/target"],
@@ -223,6 +228,7 @@ class InstanceManager:
 
             report_output = container.exec_run("cat /sandbox/workdir/report.json")
             report = json.loads(report_output.output.decode())
+            report["filename"] = filename
 
             self._set_status(download_id, "cti_lookup")
             sha256 = report.get("hashes", {}).get("sha256", "")
@@ -243,10 +249,8 @@ class InstanceManager:
                 if download_id in self.instances:
                     self.instances[download_id]["error"] = str(e)
 
-    # ── CTI ───────────────────────────────────────────────────────────────────
-
     def _run_cti(self, report: dict, sha256: str):
-        import sys, os
+        import sys
         sys.path.insert(0, os.path.dirname(__file__))
 
         if settings.VT_API_KEY:
@@ -273,8 +277,6 @@ class InstanceManager:
         else:
             report["scanners"]["hybrid_analysis"] = {"error": "Clé manquante"}
 
-    # ── Accesseurs ────────────────────────────────────────────────────────────
-
     def get_instance(self, download_id: str) -> dict:
         return self.instances.get(download_id)
 
@@ -291,7 +293,7 @@ class InstanceManager:
     def get_report(self, download_id: str) -> dict:
         instance = self.instances.get(download_id)
         if not instance:
-            return {"error": "Instance introuvable"}
+            return {}
         return instance.get("report") or {}
 
     def list_instances(self) -> list:
@@ -299,8 +301,6 @@ class InstanceManager:
             {"download_id": did, "status": inst["status"], "created_at": inst["created_at"]}
             for did, inst in self.instances.items()
         ]
-
-    # ── Destruction ───────────────────────────────────────────────────────────
 
     def destroy_instance(self, download_id: str):
         with self._lock:
