@@ -80,12 +80,30 @@
       display: grid; grid-template-columns: 1fr 1fr;
       gap: 10px; margin-bottom: 16px;
     }
-    .scanner-card { background: #161b22; border: 1px solid #30363d; border-radius: 6px; padding: 12px; }
+    .scanner-card {
+      background: #161b22; border: 1px solid #30363d; border-radius: 6px;
+      padding: 12px; cursor: pointer; transition: border-color .15s;
+    }
+    .scanner-card:hover { border-color: #58a6ff; }
+    .scanner-card.expanded { border-color: #58a6ff; background: #1c2128; }
     .scanner-card .sc-name {
       font-size: 11px; color: #8b949e;
       text-transform: uppercase; letter-spacing: .5px; margin-bottom: 6px;
     }
     .scanner-card .sc-result { font-size: 13px; font-weight: 600; }
+    .scanner-card .sc-detail {
+      display: none; margin-top: 10px; padding-top: 10px;
+      border-top: 1px solid #30363d; font-size: 12px; color: #c9d1d9;
+      line-height: 1.6;
+    }
+    .scanner-card.expanded .sc-detail { display: block; }
+    .sc-detail .det-row { margin-bottom: 4px; }
+    .sc-detail .det-label { color: #8b949e; font-size: 11px; }
+    .sc-detail .det-none  { color: #3fb950; font-size: 12px; }
+    .sc-detail .det-item  { color: #f85149; font-size: 12px; margin-left: 4px; }
+    .sc-detail .det-warn  { color: #d29922; font-size: 12px; margin-left: 4px; }
+    .sc-detail a { color: #58a6ff; font-size: 11px; text-decoration: none; }
+    .sc-detail a:hover { text-decoration: underline; }
     .sc-clean    { color: #3fb950; }
     .sc-infected { color: #f85149; }
     .sc-warn     { color: #d29922; }

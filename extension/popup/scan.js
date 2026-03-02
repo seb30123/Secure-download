@@ -90,11 +90,20 @@ function renderReport(report) {
   grid.innerHTML = "";
   const scanners = report.scanners || {};
 
-  function sc(name, fn) {
+  function sc(name, fn, detailFn) {
     const r = fn();
+    const detail = detailFn ? detailFn() : null;
     const card = document.createElement("div");
     card.className = "scanner-card";
-    card.innerHTML = `<div class="sc-name">${name}</div><div class="sc-result ${r.cls}">${r.text}</div>`;
+    card.innerHTML =
+      `<div class="sc-name">${name} <span style="float:right;font-size:10px;color:#8b949e">▼</span></div>` +
+      `<div class="sc-result ${r.cls}">${r.text}</div>` +
+      `<div class="sc-detail">${detail || '<span class="det-none">Aucun detail disponible</span>'}</div>`;
+    card.addEventListener("click", function() {
+      card.classList.toggle("expanded");
+      const arrow = card.querySelector(".sc-name span");
+      if (arrow) arrow.textContent = card.classList.contains("expanded") ? "▲" : "▼";
+    });
     grid.appendChild(card);
   }
 
@@ -103,6 +112,17 @@ function renderReport(report) {
     if (!vt || vt.error) return { cls: "sc-na", text: (vt && vt.error && vt.error.includes("manquante")) ? "Cle manquante" : "Non disponible" };
     if (vt.malicious > 0) return { cls: "sc-infected", text: `${vt.malicious} detection(s)` };
     return { cls: "sc-clean", text: "Aucune detection" };
+  }, function() {
+    const vt = scanners.virustotal;
+    if (!vt || vt.error) return `<span class="det-none">${vt && vt.error ? vt.error : "Non disponible"}</span>`;
+    var h = "";
+    if (vt.malicious > 0)   h += `<div class="det-row"><span class="det-label">Malveillants :</span><span class="det-item"> ${vt.malicious} moteur(s)</span></div>`;
+    if (vt.suspicious > 0)  h += `<div class="det-row"><span class="det-label">Suspects :</span><span class="det-warn"> ${vt.suspicious} moteur(s)</span></div>`;
+    if (vt.harmless != null) h += `<div class="det-row"><span class="det-label">Propres :</span> ${vt.harmless}</div>`;
+    if (vt.undetected != null) h += `<div class="det-row"><span class="det-label">Non detectes :</span> ${vt.undetected}</div>`;
+    if (vt.names && vt.names.length) h += `<div class="det-row"><span class="det-label">Noms :</span> ${vt.names.join(", ")}</div>`;
+    if (vt.permalink) h += `<div class="det-row"><a href="${vt.permalink}" target="_blank">Voir sur VirusTotal →</a></div>`;
+    return h || `<span class="det-none">Aucune detection — fichier propre</span>`;
   });
 
   sc("MALWAREBAZAAR", function() {
@@ -110,6 +130,17 @@ function renderReport(report) {
     if (!mb || mb.error) return { cls: "sc-na", text: "N/A" };
     if (mb.found) return { cls: "sc-infected", text: mb.tags ? mb.tags.join(", ") : "Connu" };
     return { cls: "sc-clean", text: "N/A" };
+  }, function() {
+    const mb = scanners.malwarebazaar;
+    if (!mb || mb.error) return `<span class="det-none">Hash inconnu de MalwareBazaar</span>`;
+    if (!mb.found) return `<span class="det-none">Hash non present dans MalwareBazaar</span>`;
+    var h = "";
+    if (mb.signature)  h += `<div class="det-row"><span class="det-label">Signature :</span><span class="det-item"> ${mb.signature}</span></div>`;
+    if (mb.file_type)  h += `<div class="det-row"><span class="det-label">Type :</span> ${mb.file_type}</div>`;
+    if (mb.first_seen) h += `<div class="det-row"><span class="det-label">Premier vu :</span> ${mb.first_seen}</div>`;
+    if (mb.tags && mb.tags.length) h += `<div class="det-row"><span class="det-label">Tags :</span><span class="det-item"> ${mb.tags.join(", ")}</span></div>`;
+    if (mb.permalink)  h += `<div class="det-row"><a href="${mb.permalink}" target="_blank">Voir sur MalwareBazaar →</a></div>`;
+    return h || `<span class="det-item">Fichier connu malveillant</span>`;
   });
 
   sc("HYBRIDANALYSIS", function() {
@@ -117,12 +148,25 @@ function renderReport(report) {
     if (!ha || ha.error) return { cls: "sc-na", text: (ha && ha.error && ha.error.includes("manquante")) ? "Cle manquante" : "Non disponible" };
     if (ha.malicious) return { cls: "sc-infected", text: `Score ${ha.threat_score || "?"}` };
     return { cls: "sc-clean", text: "Aucune menace" };
+  }, function() {
+    const ha = scanners.hybrid_analysis;
+    if (!ha || ha.error) return `<span class="det-none">${ha && ha.error ? ha.error : "Non disponible"}</span>`;
+    var h = "";
+    if (ha.threat_score != null) h += `<div class="det-row"><span class="det-label">Score de menace :</span><span class="${ha.malicious ? "det-item" : ""}"> ${ha.threat_score}/100</span></div>`;
+    if (ha.verdict)    h += `<div class="det-row"><span class="det-label">Verdict :</span> ${ha.verdict}</div>`;
+    if (ha.malware_family) h += `<div class="det-row"><span class="det-label">Famille :</span><span class="det-item"> ${ha.malware_family}</span></div>`;
+    return h || `<span class="det-none">Aucune menace detectee</span>`;
   });
 
   sc("CLAMAV", function() {
     const c = scanners.clamav;
     if (!c || c.error) return { cls: "sc-na", text: "Non disponible" };
     return c.infected ? { cls: "sc-infected", text: c.virus_name || "Infecte" } : { cls: "sc-clean", text: "Propre" };
+  }, function() {
+    const c = scanners.clamav;
+    if (!c || c.error) return `<span class="det-none">${c && c.error ? c.error : "Non disponible"}</span>`;
+    if (c.infected) return `<div class="det-row"><span class="det-label">Virus detecte :</span><span class="det-item"> ${c.virus_name || "Inconnu"}</span></div>`;
+    return `<span class="det-none">Aucun virus detecte — fichier propre</span>`;
   });
 
   sc("YARA", function() {
@@ -132,6 +176,17 @@ function renderReport(report) {
     if (y.error)   return { cls: "sc-na", text: "Non disponible" };
     if (y.infected || (y.matches && y.matches.length > 0)) return { cls: "sc-infected", text: `${y.matches ? y.matches.length : 1} regle(s)` };
     return { cls: "sc-clean", text: "Aucune correspondance" };
+  }, function() {
+    const y = scanners.yara;
+    if (!y || y.error || y.warning) return `<span class="det-none">Aucune regle YARA chargee</span>`;
+    const matches = y.matches || [];
+    if (!matches.length) return `<span class="det-none">Aucune regle YARA declenchee — fichier propre</span>`;
+    return matches.map(function(m) {
+      const name = (typeof m === "object" && m !== null) ? (m.rule || JSON.stringify(m)) : String(m);
+      const tags = (m.tags && m.tags.length) ? ` <span style="color:#8b949e;font-size:10px">[${m.tags.join(", ")}]</span>` : "";
+      const desc = (m.meta && (m.meta.description || m.meta.desc)) ? `<div style="margin-left:20px;color:#8b949e;font-size:11px">${m.meta.description || m.meta.desc}</div>` : "";
+      return `<div class="det-row"><span class="det-item">⚑ ${name}</span>${tags}${desc}</div>`;
+    }).join("");
   });
 
   sc("STATIQUE", function() {
@@ -141,6 +196,24 @@ function renderReport(report) {
     if (warns > 0) return { cls: "sc-warn", text: `${warns} indicateur(s)` };
     if (s.entropy > 7.2) return { cls: "sc-warn", text: `Entropie elevee (${s.entropy ? s.entropy.toFixed(2) : "?"})` };
     return { cls: "sc-clean", text: "Normal" };
+  }, function() {
+    const s = scanners.static;
+    if (!s || s.error) return `<span class="det-none">Non disponible</span>`;
+    var h = `<div class="det-row"><span class="det-label">Entropie :</span> ${s.entropy ? s.entropy.toFixed(4) : "?"} <span style="color:#8b949e;font-size:11px">(>7.5 = suspect)</span></div>`;
+    h += `<div class="det-row"><span class="det-label">Ratio imprimable :</span> ${s.printable_ratio != null ? (s.printable_ratio*100).toFixed(1)+"%" : "?"}</div>`;
+    const strs = s.suspicious_strings || [];
+    if (strs.length) {
+      h += `<div class="det-row" style="margin-top:6px"><span class="det-label">Chaines suspectes :</span></div>`;
+      strs.forEach(function(str) { h += `<div class="det-warn" style="margin-left:8px;font-family:monospace">${str}</div>`; });
+    } else {
+      h += `<div class="det-row"><span class="det-none">Aucune chaine suspecte</span></div>`;
+    }
+    const sects = s.suspicious_sections || [];
+    if (sects.length) {
+      h += `<div class="det-row" style="margin-top:6px"><span class="det-label">Sections suspectes :</span></div>`;
+      sects.forEach(function(s) { h += `<div class="det-warn" style="margin-left:8px">${s}</div>`; });
+    }
+    return h;
   });
 
   sc("PE / EXE", function() {
@@ -148,6 +221,20 @@ function renderReport(report) {
     if (!pe || pe.error) return { cls: "sc-na", text: "Non PE" };
     if (pe.packed || pe.suspicious) return { cls: "sc-warn", text: pe.packed ? "Packe" : "Suspect" };
     return { cls: "sc-clean", text: pe.is_dll ? "DLL" : "EXE" };
+  }, function() {
+    const pe = scanners.pe;
+    if (!pe || pe.error) return `<span class="det-none">Fichier non PE/EXE</span>`;
+    var h = "";
+    if (pe.is_dll) h += `<div class="det-row"><span class="det-label">Type :</span> DLL</div>`;
+    if (pe.packed) h += `<div class="det-row"><span class="det-warn">⚠ Fichier packe (UPX/Themida/...)</span></div>`;
+    if (pe.suspicious_imports && pe.suspicious_imports.length) {
+      h += `<div class="det-row"><span class="det-label">Imports suspects :</span></div>`;
+      pe.suspicious_imports.forEach(function(i) { h += `<div class="det-warn" style="margin-left:8px;font-family:monospace">${i}</div>`; });
+    } else {
+      h += `<div class="det-row"><span class="det-none">Aucun import suspect</span></div>`;
+    }
+    if (pe.compile_time) h += `<div class="det-row"><span class="det-label">Compile le :</span> ${pe.compile_time}</div>`;
+    return h || `<span class="det-none">Fichier PE standard</span>`;
   });
 
   sc("OFFICE", function() {
@@ -156,6 +243,18 @@ function renderReport(report) {
     if (o.auto_exec)   return { cls: "sc-infected", text: "Macro auto-exec" };
     if (o.has_macros)  return { cls: "sc-warn",     text: "Macros presentes" };
     return { cls: "sc-clean", text: "Sans macro" };
+  }, function() {
+    const o = scanners.office;
+    if (!o || o.error) return `<span class="det-none">Fichier non Office</span>`;
+    var h = "";
+    if (o.auto_exec) h += `<div class="det-row"><span class="det-item">⚑ Macro auto-exec detectee (s'execute a l'ouverture)</span></div>`;
+    if (o.has_macros && !o.auto_exec) h += `<div class="det-row"><span class="det-warn">⚠ Macros VBA presentes</span></div>`;
+    if (!o.has_macros) h += `<div class="det-none">Aucune macro — fichier propre</div>`;
+    if (o.macros && o.macros.length) {
+      h += `<div class="det-row" style="margin-top:6px"><span class="det-label">Modules :</span></div>`;
+      o.macros.forEach(function(m) { h += `<div class="det-warn" style="margin-left:8px">${m}</div>`; });
+    }
+    return h;
   });
 
   sc("PDF", function() {
@@ -163,6 +262,16 @@ function renderReport(report) {
     if (!p || p.error)              return { cls: "sc-na",       text: "Non PDF" };
     if (p.javascript || p.auto_action) return { cls: "sc-infected", text: p.javascript ? "JavaScript" : "Auto-action" };
     return { cls: "sc-clean", text: "Sans script" };
+  }, function() {
+    const p = scanners.pdf;
+    if (!p || p.error) return `<span class="det-none">Fichier non PDF</span>`;
+    var h = "";
+    if (p.javascript)   h += `<div class="det-row"><span class="det-item">⚑ JavaScript embarque</span></div>`;
+    if (p.auto_action)  h += `<div class="det-row"><span class="det-item">⚑ Action automatique</span></div>`;
+    if (p.embedded_files) h += `<div class="det-row"><span class="det-warn">⚠ Fichiers embarques : ${p.embedded_files}</span></div>`;
+    if (p.pages != null)  h += `<div class="det-row"><span class="det-label">Pages :</span> ${p.pages}</div>`;
+    if (!p.javascript && !p.auto_action) h += `<span class="det-none">Aucun element dangereux detecte</span>`;
+    return h;
   });
 
   sc("ARCHIVE", function() {
@@ -173,6 +282,28 @@ function renderReport(report) {
     if (a.verdict === "MALICIOUS")  return { cls: "sc-infected", text: `${a.files_infected ? a.files_infected.length : 0} infecte(s) / ${a.files_scanned || 0}` };
     if (a.verdict === "SUSPICIOUS") return { cls: "sc-warn",     text: `Suspect (score ${a.max_score || 0}/100)` };
     return { cls: "sc-clean", text: `${a.files_scanned || 0} fichier(s) propres` };
+  }, function() {
+    const a = scanners.archive;
+    if (!a || a.error) return `<span class="det-none">Fichier non archive</span>`;
+    if (a.encrypted)   return `<span class="det-warn">⚠ Archive chiffree — mot de passe requis, contenu non analysable</span>`;
+    var h = `<div class="det-row"><span class="det-label">Fichiers analyses :</span> ${a.files_scanned || 0} / ${a.files_total || 0}</div>`;
+    h += `<div class="det-row"><span class="det-label">Type :</span> ${a.archive_type || "?"}</div>`;
+    if (a.files_infected && a.files_infected.length) {
+      h += `<div class="det-row" style="margin-top:6px"><span class="det-label">Infectes :</span></div>`;
+      a.files_infected.forEach(function(f) { h += `<div class="det-item" style="margin-left:8px">🚨 ${f.name} — ${f.virus}</div>`; });
+    }
+    if (a.files_suspicious && a.files_suspicious.length) {
+      h += `<div class="det-row" style="margin-top:6px"><span class="det-label">Suspects :</span></div>`;
+      a.files_suspicious.forEach(function(f) { h += `<div class="det-warn" style="margin-left:8px">⚠ ${f.name}</div>`; });
+    }
+    if (a.dangerous_extensions && a.dangerous_extensions.length) {
+      h += `<div class="det-row" style="margin-top:6px"><span class="det-label">Extensions dangereuses :</span></div>`;
+      a.dangerous_extensions.slice(0,10).forEach(function(f) { h += `<div class="det-warn" style="margin-left:8px">${f}</div>`; });
+    }
+    if (!a.files_infected && !a.files_suspicious) {
+      h += `<div class="det-row" style="margin-top:6px"><span class="det-none">Aucune menace detectee dans l'archive</span></div>`;
+    }
+    return h;
   });
 
   const extraDetails = document.getElementById("extraDetails");
