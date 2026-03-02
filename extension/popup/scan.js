@@ -221,6 +221,16 @@ function renderReport(report) {
   }
 
   document.getElementById("btnClose").addEventListener("click", function() { window.close(); });
+
+  // Bouton export HTML
+  var btnExport = document.getElementById("btnExport");
+  if (btnExport) {
+    btnExport.style.display = "inline-block";
+    btnExport.addEventListener("click", function() {
+      var url = "http://localhost:8765/report/" + downloadId + "/export";
+      browser.downloads.download({ url: url, saveAs: true });
+    });
+  }
 }
 
 async function downloadFile(verdict) {
