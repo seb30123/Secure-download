@@ -134,6 +134,11 @@ async function processDownload(item) {
   if (!item.url || item.url.startsWith("data:")) return;
   if (item.url.startsWith("blob:moz-extension://")) return;
 
+  // Ignorer les téléchargements internes (export rapport, fichier scanné)
+  if (item.url.startsWith("http://127.0.0.1:8765/") ||
+      item.url.startsWith("http://localhost:8765/") ||
+      item.url.startsWith("blob:null/")) return;
+
   // Blob URL externe (ex: GitHub)
   if (item.url.startsWith("blob:")) {
     const isFromGitHub = item.url.startsWith("blob:https://github.com") ||

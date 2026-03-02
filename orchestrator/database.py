@@ -35,6 +35,17 @@ def init_db():
                 report_json TEXT
             )
         """)
+        # Migrations : ajouter les colonnes manquantes si la table existe déjà
+        existing = [row[1] for row in c.execute("PRAGMA table_info(scans)").fetchall()]
+        if "file_type" not in existing:
+            c.execute("ALTER TABLE scans ADD COLUMN file_type TEXT")
+            logger.info("Migration DB : colonne file_type ajoutée")
+        if "size_bytes" not in existing:
+            c.execute("ALTER TABLE scans ADD COLUMN size_bytes INTEGER")
+            logger.info("Migration DB : colonne size_bytes ajoutée")
+        if "report_json" not in existing:
+            c.execute("ALTER TABLE scans ADD COLUMN report_json TEXT")
+            logger.info("Migration DB : colonne report_json ajoutée")
         c.commit()
     logger.info(f"Base de données initialisée : {settings.DB_PATH}")
 
