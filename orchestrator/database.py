@@ -1,102 +1,101 @@
+"""
+Persistance de l'historique des scans en SQLite.
+Survit aux redémarrages de l'orchestrateur.
+"""
 import json
 import logging
 import sqlite3
-import threading
 import time
 from pathlib import Path
+
+from config import settings
 
 logger = logging.getLogger("database")
 
 
-class Database:
-    def __init__(self, db_path: Path):
-        db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._path = str(db_path)
-        self._lock = threading.Lock()
-        self._init()
+def _conn() -> sqlite3.Connection:
+    settings.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    c = sqlite3.connect(str(settings.DB_PATH))
+    c.row_factory = sqlite3.Row
+    return c
 
-    def _conn(self):
-        conn = sqlite3.connect(self._path, check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        return conn
 
-    def _init(self):
-        with self._conn() as conn:
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS scans (
-                    download_id  TEXT PRIMARY KEY,
-                    filename     TEXT,
-                    url          TEXT,
-                    verdict      TEXT,
-                    score        INTEGER,
-                    size_bytes   INTEGER,
-                    report_json  TEXT,
-                    created_at   REAL,
-                    completed_at REAL
-                )
-            """)
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_created ON scans(created_at DESC)")
-            conn.commit()
-        logger.info(f"Base de données initialisée : {self._path}")
+def init_db():
+    with _conn() as c:
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS scans (
+                download_id TEXT PRIMARY KEY,
+                filename    TEXT,
+                url         TEXT,
+                verdict     TEXT,
+                score       INTEGER,
+                size_bytes  INTEGER,
+                file_type   TEXT,
+                scanned_at  TEXT,
+                report_json TEXT
+            )
+        """)
+        c.commit()
+    logger.info(f"Base de données initialisée : {settings.DB_PATH}")
 
-    def save_scan(self, download_id: str, filename: str, url: str,
-                  report: dict, created_at: float):
-        with self._lock:
-            with self._conn() as conn:
-                conn.execute("""
-                    INSERT OR REPLACE INTO scans
-                        (download_id, filename, url, verdict, score, size_bytes,
-                         report_json, created_at, completed_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, (
-                    download_id,
-                    filename,
-                    url,
-                    report.get("verdict", "UNKNOWN"),
-                    report.get("score", 0),
-                    report.get("size_bytes", 0),
-                    json.dumps(report),
-                    created_at,
-                    time.time(),
-                ))
-                conn.commit()
 
-    def get_history(self, limit: int = 100) -> list:
-        with self._conn() as conn:
-            rows = conn.execute("""
-                SELECT download_id, filename, url, verdict, score,
-                       size_bytes, created_at, completed_at
-                FROM scans
-                ORDER BY created_at DESC
-                LIMIT ?
-            """, (limit,)).fetchall()
-        return [dict(r) for r in rows]
+def save_scan(download_id: str, filename: str, url: str,
+              verdict: str, score: int, size_bytes: int,
+              file_type: str, report: dict):
+    scanned_at = time.strftime("%Y-%m-%d %H:%M:%S")
+    with _conn() as c:
+        c.execute("""
+            INSERT OR REPLACE INTO scans
+              (download_id, filename, url, verdict, score, size_bytes, file_type, scanned_at, report_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            download_id, filename, url, verdict, score,
+            size_bytes, file_type, scanned_at,
+            json.dumps(report, ensure_ascii=False)
+        ))
+        c.commit()
+    logger.info(f"[{download_id}] Scan sauvegardé en DB (verdict={verdict})")
 
-    def get_scan(self, download_id: str) -> dict | None:
-        with self._conn() as conn:
-            row = conn.execute(
-                "SELECT * FROM scans WHERE download_id = ?", (download_id,)
-            ).fetchone()
-        if not row:
-            return None
-        d = dict(row)
-        d["report"] = json.loads(d.pop("report_json", "{}"))
-        return d
 
-    def delete_scan(self, download_id: str):
-        with self._lock:
-            with self._conn() as conn:
-                conn.execute("DELETE FROM scans WHERE download_id = ?", (download_id,))
-                conn.commit()
+def get_history(limit: int = 200) -> list:
+    with _conn() as c:
+        rows = c.execute("""
+            SELECT download_id, filename, url, verdict, score,
+                   size_bytes, file_type, scanned_at
+            FROM scans
+            ORDER BY scanned_at DESC
+            LIMIT ?
+        """, (limit,)).fetchall()
+    return [dict(r) for r in rows]
 
-    def stats(self) -> dict:
-        with self._conn() as conn:
-            row = conn.execute("""
-                SELECT
-                    COUNT(*) as total,
-                    SUM(CASE WHEN verdict='CLEAN'      THEN 1 ELSE 0 END) as clean,
-                    SUM(CASE WHEN verdict='SUSPICIOUS' THEN 1 ELSE 0 END) as suspicious,
-                    SUM(CASE WHEN verdict='MALICIOUS'  THEN 1 ELSE 0 END) as malicious
-                FROM scans
-            """).fetchone()
-        return dict(row)
+
+def get_report(download_id: str) -> dict | None:
+    with _conn() as c:
+        row = c.execute(
+            "SELECT report_json FROM scans WHERE download_id = ?",
+            (download_id,)
+        ).fetchone()
+    if row and row["report_json"]:
+        return json.loads(row["report_json"])
+    return None
+
+
+def get_stats() -> dict:
+    with _conn() as c:
+        total      = c.execute("SELECT COUNT(*) FROM scans").fetchone()[0]
+        clean      = c.execute("SELECT COUNT(*) FROM scans WHERE verdict='CLEAN'").fetchone()[0]
+        suspicious = c.execute("SELECT COUNT(*) FROM scans WHERE verdict='SUSPICIOUS'").fetchone()[0]
+        malicious  = c.execute("SELECT COUNT(*) FROM scans WHERE verdict='MALICIOUS'").fetchone()[0]
+    return {"total": total, "clean": clean, "suspicious": suspicious, "malicious": malicious}
+
+
+def delete_scan(download_id: str):
+    with _conn() as c:
+        c.execute("DELETE FROM scans WHERE download_id = ?", (download_id,))
+        c.commit()
+
+
+def clear_all():
+    with _conn() as c:
+        c.execute("DELETE FROM scans")
+        c.commit()
