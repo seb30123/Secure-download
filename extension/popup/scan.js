@@ -165,6 +165,16 @@ function renderReport(report) {
     return { cls: "sc-clean", text: "Sans script" };
   });
 
+  sc("ARCHIVE", function() {
+    const a = scanners.archive;
+    if (!a) return { cls: "sc-na", text: "Non archive" };
+    if (a.error) return { cls: "sc-na", text: "Non archive" };
+    if (a.encrypted) return { cls: "sc-warn", text: "Chiffree - non analysable" };
+    if (a.verdict === "MALICIOUS")  return { cls: "sc-infected", text: `${a.files_infected ? a.files_infected.length : 0} infecte(s) / ${a.files_scanned || 0}` };
+    if (a.verdict === "SUSPICIOUS") return { cls: "sc-warn",     text: `Suspect (score ${a.max_score || 0}/100)` };
+    return { cls: "sc-clean", text: `${a.files_scanned || 0} fichier(s) propres` };
+  });
+
   const extraDetails = document.getElementById("extraDetails");
   const toggleBtn    = document.getElementById("toggleDetails");
 
@@ -174,6 +184,40 @@ function renderReport(report) {
   iocList.innerHTML = iocs.length
     ? iocs.map(function(s){ return `<span class="tag yellow">${s}</span>`; }).join(" ")
     : `<span class="tag green">Aucun indicateur suspect detecte</span>`;
+
+  // Détails archive
+  const archSection = document.getElementById("archiveSection");
+  const arch = scanners.archive;
+  if (arch && !arch.error && archSection) {
+    archSection.style.display = "block";
+    var archHtml = "";
+    if (arch.encrypted) {
+      archHtml = `<span class="tag yellow">Archive chiffree — contenu non analysable</span>`;
+    } else {
+      if (arch.files_infected && arch.files_infected.length > 0) {
+        archHtml += `<div style="margin-bottom:6px;color:#f85149;font-weight:600">Fichiers infectes :</div>`;
+        arch.files_infected.forEach(function(f) {
+          archHtml += `<div style="font-size:12px;margin-bottom:3px">🚨 <b>${f.name}</b> — ${f.virus}</div>`;
+        });
+      }
+      if (arch.files_suspicious && arch.files_suspicious.length > 0) {
+        archHtml += `<div style="margin-top:8px;margin-bottom:6px;color:#d29922;font-weight:600">Fichiers suspects :</div>`;
+        arch.files_suspicious.forEach(function(f) {
+          archHtml += `<div style="font-size:12px;margin-bottom:3px">⚠️ <b>${f.name}</b> — ${(f.rules||[]).join(", ")}</div>`;
+        });
+      }
+      if (arch.dangerous_extensions && arch.dangerous_extensions.length > 0) {
+        archHtml += `<div style="margin-top:8px;margin-bottom:4px;color:#8b949e;font-size:11px">Extensions dangereuses :</div>`;
+        arch.dangerous_extensions.slice(0,10).forEach(function(f) {
+          archHtml += `<span class="tag yellow">${f}</span> `;
+        });
+      }
+      if (!archHtml) {
+        archHtml = `<span class="tag green">${arch.files_scanned || 0} fichier(s) analyses — aucune menace</span>`;
+      }
+    }
+    document.getElementById("archiveDetails").innerHTML = archHtml;
+  }
 
   const hashes   = report.hashes || {};
   const hashRows = document.getElementById("hashRows");

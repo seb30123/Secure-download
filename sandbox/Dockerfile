@@ -10,6 +10,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     file \
     binutils \
     wget \
+    unzip \
+    p7zip-full \
+    unrar-free \
     && rm -rf /var/lib/apt/lists/*
 
 # ── Mise à jour base virale ClamAV ────────────────────────────────────────────
