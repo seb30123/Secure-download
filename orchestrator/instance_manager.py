@@ -238,23 +238,23 @@ class InstanceManager:
 
         if settings.VT_API_KEY:
             try:
-                from cti_scanners.virustotal import VirusTotalScanner
-                report["scanners"]["virustotal"] = VirusTotalScanner(settings.VT_API_KEY).lookup(sha256)
+                from cti_scanners import virustotal
+                report["scanners"]["virustotal"] = virustotal.lookup(sha256, settings.VT_API_KEY)
             except Exception as e:
                 report["scanners"]["virustotal"] = {"error": str(e)}
         else:
             report["scanners"]["virustotal"] = {"error": "Clé manquante"}
 
         try:
-            from cti_scanners.malwarebazaar import MalwareBazaarScanner
-            report["scanners"]["malwarebazaar"] = MalwareBazaarScanner().lookup(sha256)
+            from cti_scanners import malwarebazaar
+            report["scanners"]["malwarebazaar"] = malwarebazaar.lookup(sha256)
         except Exception as e:
             report["scanners"]["malwarebazaar"] = {"error": str(e)}
 
         if settings.HA_API_KEY:
             try:
-                from cti_scanners.hybrid_analysis import HybridAnalysisScanner
-                report["scanners"]["hybrid_analysis"] = HybridAnalysisScanner(settings.HA_API_KEY).lookup(sha256)
+                from cti_scanners import hybrid_analysis
+                report["scanners"]["hybrid_analysis"] = hybrid_analysis.lookup(sha256, settings.HA_API_KEY)
             except Exception as e:
                 report["scanners"]["hybrid_analysis"] = {"error": str(e)}
         else:
