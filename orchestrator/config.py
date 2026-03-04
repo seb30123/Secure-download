@@ -15,6 +15,8 @@ class Settings:
     VT_API_KEY        = os.getenv("VT_API_KEY",   "")
     HA_API_KEY        = os.getenv("HA_API_KEY",   "")
     MB_API_KEY        = os.getenv("MB_API_KEY",   "")
+    GSB_API_KEY       = os.getenv("GSB_API_KEY",  "")
+    GSB_API_KEY       = os.getenv("GSB_API_KEY",  "")
     DOMAIN_WHITELIST  = [d.strip() for d in os.getenv("DOMAIN_WHITELIST", "").split(",") if d.strip()]
     DB_PATH           = Path(os.getenv("DB_PATH", str(Path.home() / ".securedownload" / "history.db")))
 

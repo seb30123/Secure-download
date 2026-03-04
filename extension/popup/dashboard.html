@@ -5,92 +5,70 @@
   <title>SecureDownload</title>
   <style>
     *{box-sizing:border-box;margin:0;padding:0}
-    body{font-family:'Segoe UI',system-ui,sans-serif;background:#0d1117;color:#c9d1d9;width:360px;min-height:200px}
-    header{background:#161b22;border-bottom:1px solid #30363d;padding:12px 16px;display:flex;align-items:center;gap:10px}
+    body{font-family:'Segoe UI',system-ui,sans-serif;background:#0d1117;color:#c9d1d9;width:280px}
+    header{background:#161b22;border-bottom:1px solid #30363d;padding:14px 16px;display:flex;align-items:center;gap:10px}
     header h1{font-size:14px;font-weight:600;color:#e6edf3}
-    .dot{width:8px;height:8px;border-radius:50%;background:#3fb950;margin-left:auto;flex-shrink:0}
-    .dot.off{background:#f85149}
-    #statusText{font-size:10px;color:#8b949e;margin-left:4px}
-    main{padding:14px}
-
-    /* Stats */
-    .stats{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:6px;margin-bottom:14px}
-    .stat{background:#161b22;border:1px solid #30363d;border-radius:6px;padding:8px;text-align:center}
-    .stat .n{font-size:20px;font-weight:700;color:#e6edf3}
-    .stat .l{font-size:9px;color:#8b949e;text-transform:uppercase;margin-top:2px}
-    .stat.clean    .n{color:#3fb950}
-    .stat.suspicious .n{color:#d29922}
-    .stat.malicious  .n{color:#f85149}
-
-    /* Boutons */
-    .actions{display:flex;gap:8px;margin-bottom:14px}
-    .btn{flex:1;padding:8px;border-radius:6px;border:none;cursor:pointer;font-size:11px;font-weight:600;transition:opacity .15s}
-    .btn:hover{opacity:.8}
+    .status-dot{width:8px;height:8px;border-radius:50%;background:#3fb950;margin-left:auto}
+    .status-dot.off{background:#cf222e}
+    main{padding:12px}
+    .info-row{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid #21262d;font-size:12px}
+    .info-row:last-of-type{border-bottom:none}
+    .info-label{color:#8b949e}
+    .info-val{font-weight:600;color:#e6edf3}
+    .btn-full{display:block;width:100%;padding:9px;border-radius:6px;border:none;cursor:pointer;font-size:12px;font-weight:600;margin-top:6px;transition:opacity .15s;text-align:center;text-decoration:none}
+    .btn-full:hover{opacity:.85}
     .btn-history{background:#21262d;border:1px solid #30363d;color:#c9d1d9}
-    .btn-clear{background:#2a0f0f;border:1px solid #6e1a1a;color:#f85149}
-
-    /* Config */
-    .section{background:#161b22;border:1px solid #30363d;border-radius:6px;padding:12px;margin-bottom:10px}
-    .section h2{font-size:10px;color:#8b949e;text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px}
-    .field{margin-bottom:8px}
-    .field label{font-size:10px;color:#8b949e;display:block;margin-bottom:3px}
-    .field input{width:100%;background:#0d1117;border:1px solid #30363d;color:#c9d1d9;padding:5px 8px;border-radius:4px;font-size:11px;font-family:monospace}
-    .field input:focus{outline:none;border-color:#58a6ff}
-    .field input::placeholder{color:#484f58}
-    .btn-save{width:100%;padding:8px;background:#238636;border:none;border-radius:6px;color:#fff;font-size:11px;font-weight:600;cursor:pointer;margin-top:4px}
-    .btn-save:hover{background:#2ea043}
-    .saved{color:#3fb950;font-size:10px;text-align:center;margin-top:6px;display:none}
-
-    /* Scans actifs */
-    #activeScans{font-size:11px;color:#8b949e;text-align:center;padding:6px 0;display:none}
-    #activeScans span{color:#58a6ff;font-weight:600}
+    .btn-config{background:#161b22;border:1px solid #30363d;color:#8b949e}
+    .config-section{margin-top:10px;padding-top:10px;border-top:1px solid #21262d}
+    .config-section h3{font-size:10px;color:#8b949e;text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px}
+    .input-row{margin-bottom:6px}
+    .input-row label{font-size:10px;color:#8b949e;display:block;margin-bottom:3px}
+    .input-row input{width:100%;background:#0d1117;border:1px solid #30363d;border-radius:4px;padding:5px 7px;color:#c9d1d9;font-size:11px;outline:none;font-family:monospace}
+    .input-row input:focus{border-color:#58a6ff}
+    .btn-save{background:#238636;color:#fff;width:100%;padding:7px;border:none;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600;margin-top:6px}
+    .btn-save:hover{opacity:.85}
+    #saveMsg{font-size:10px;color:#3fb950;text-align:center;margin-top:4px;display:none}
   </style>
 </head>
 <body>
   <header>
     <span>🔍</span>
     <h1>SecureDownload</h1>
-    <div class="dot" id="statusDot"></div>
-    <span id="statusText">…</span>
+    <div class="status-dot" id="statusDot"></div>
   </header>
-
   <main>
-    <div id="activeScans">⏳ <span id="activeScanCount">0</span> scan(s) en cours</div>
+    <div class="info-row"><span class="info-label">Orchestrateur</span><span class="info-val" id="orchStatus">…</span></div>
+    <div class="info-row"><span class="info-label">Scans totaux</span><span class="info-val" id="totalScans">—</span></div>
+    <div class="info-row"><span class="info-label">Menaces détectées</span><span class="info-val" id="threats" style="color:#f85149">—</span></div>
 
-    <!-- Stats -->
-    <div class="stats">
-      <div class="stat"><div class="n" id="statTotal">—</div><div class="l">Total</div></div>
-      <div class="stat clean"><div class="n" id="statClean">—</div><div class="l">Propres</div></div>
-      <div class="stat suspicious"><div class="n" id="statSusp">—</div><div class="l">Suspects</div></div>
-      <div class="stat malicious"><div class="n" id="statMal">—</div><div class="l">Malveillants</div></div>
-    </div>
+    <a class="btn-full btn-history" id="btnHistory" href="#">📋 Voir l'historique</a>
 
-    <!-- Actions -->
-    <div class="actions">
-      <button class="btn btn-history" id="btnHistory">📋 Historique</button>
-      <button class="btn btn-clear"   id="btnClear">🗑 Tout effacer</button>
-    </div>
-
-    <!-- Config API -->
-    <div class="section">
-      <h2>🔑 Clés API</h2>
-      <div class="field">
-        <label>VirusTotal</label>
-        <input type="password" id="vtKey" placeholder="Clé VirusTotal (gratuit sur virustotal.com)"/>
+    <div class="config-section">
+      <h3>Configuration API</h3>
+      <div class="input-row">
+        <label>Clé VirusTotal</label>
+        <input type="password" id="vtKey" placeholder="Votre clé API VT…"/>
       </div>
-      <div class="field">
-        <label>HybridAnalysis</label>
-        <input type="password" id="haKey" placeholder="Clé HybridAnalysis (gratuit sur hybrid-analysis.com)"/>
+      <div class="input-row">
+        <label>Clé HybridAnalysis</label>
+        <input type="password" id="haKey" placeholder="Votre clé API HA…"/>
       </div>
-      <div class="field">
-        <label>Domaines ignorés (séparés par des virgules)</label>
-        <input type="text" id="whitelist" placeholder="ex: google.com, github.com"/>
+      <div class="input-row">
+        <label>Clé MalwareBazaar <a href="https://abuse.ch/account/" target="_blank" style="font-size:10px;color:#58a6ff">(gratuit)</a></label>
+        <input type="password" id="mbKey" placeholder="Votre clé API MB…"/>
+      </div>
+      <div class="input-row">
+        <label>Clé Google Safe Browsing <a href="https://console.cloud.google.com/apis/library/safebrowsing.googleapis.com" target="_blank" style="font-size:10px;color:#58a6ff">(gratuit 10k/jour)</a></label>
+        <input type="password" id="gsbKey" placeholder="Votre clé API GSB…"/>
+      </div>
+      <div class="input-row">
+        <label>Domaines ignorés (virgule)</label>
+        <input type="text" id="whitelist" placeholder="example.com, mycompany.com"/>
       </div>
       <button class="btn-save" id="btnSave">💾 Sauvegarder</button>
-      <div class="saved" id="savedMsg">✓ Configuration sauvegardée</div>
+      <div id="saveMsg">✓ Configuration sauvegardée</div>
     </div>
   </main>
-
   <script src="dashboard.js"></script>
 </body>
 </html>

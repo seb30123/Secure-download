@@ -140,6 +140,9 @@ def compute_verdict(report):
     score += min(len(beh.get("network_attempts", [])) * 5, 15)
     score += min(len(beh.get("suspicious_syscalls", [])) * 5, 15)
 
+    phi = s.get("phishing", {})
+    score += min(phi.get("phishing_score", 0) // 2, 40)  # max +40 depuis phishing
+
     score   = min(score, 100)
     verdict = "MALICIOUS" if score >= 60 else "SUSPICIOUS" if score >= 25 else "CLEAN"
     return verdict, score
@@ -269,6 +272,14 @@ def run(url, filename, skip_download, cookies, referer, user_agent):
     except Exception as e:
         report["scanners"]["metadata"] = {"error": str(e)}
 
+
+    # Phishing scanner
+    try:
+        from scanners.phishing_scanner import PhishingScanner
+        gsb_key = os.environ.get("GSB_API_KEY", "").strip()
+        report["scanners"]["phishing"] = PhishingScanner(TARGET, gsb_key).analyze()
+    except Exception as e:
+        report["scanners"]["phishing"] = {"error": str(e)}
     # Behavioral (strace)
     try:
         from scanners.behavioral import BehavioralAnalyzer

@@ -1,96 +1,84 @@
 "use strict";
 
-const ORCH = "http://127.0.0.1:8765";
+const ORCHESTRATOR = "http://localhost:8765";
 
 async function init() {
   // Status orchestrateur
   try {
-    const h = await fetch(`${ORCH}/health`);
-    if (h.ok) {
-      document.getElementById("statusDot").className = "dot";
-      document.getElementById("statusText").textContent = "En ligne";
-    } else throw new Error();
-  } catch {
-    document.getElementById("statusDot").className = "dot off";
-    document.getElementById("statusText").textContent = "Hors ligne";
+    const res  = await fetch(`${ORCHESTRATOR}/health`, { signal: AbortSignal.timeout(2000) });
+    const data = await res.json();
+    document.getElementById("orchStatus").textContent = "En ligne ✓";
+    document.getElementById("orchStatus").style.color = "#3fb950";
+    document.getElementById("statusDot").classList.remove("off");
+  } catch (e) {
+    document.getElementById("orchStatus").textContent = "Hors ligne ✗";
+    document.getElementById("orchStatus").style.color = "#f85149";
+    document.getElementById("statusDot").classList.add("off");
   }
 
   // Stats
   try {
-    const s = await fetch(`${ORCH}/stats`).then(r => r.json());
-    document.getElementById("statTotal").textContent = s.total;
-    document.getElementById("statClean").textContent = s.clean;
-    document.getElementById("statSusp").textContent  = s.suspicious;
-    document.getElementById("statMal").textContent   = s.malicious;
-  } catch {
-    ["statTotal","statClean","statSusp","statMal"].forEach(id => {
-      document.getElementById(id).textContent = "—";
-    });
-  }
+    const res   = await fetch(`${ORCHESTRATOR}/stats`);
+    const stats = await res.json();
+    document.getElementById("totalScans").textContent = stats.total || 0;
+    document.getElementById("threats").textContent    =
+      `${stats.malicious || 0} malveillants · ${stats.suspicious || 0} suspects`;
+  } catch (e) {}
 
   // Config actuelle
   try {
-    const cfg = await fetch(`${ORCH}/config`).then(r => r.json());
-    if (cfg.vt_api_key_set) document.getElementById("vtKey").placeholder = "••••••••••• (configurée)";
-    if (cfg.ha_api_key_set) document.getElementById("haKey").placeholder = "••••••••••• (configurée)";
-    if (cfg.domain_whitelist?.length)
-      document.getElementById("whitelist").value = cfg.domain_whitelist.join(", ");
-  } catch {}
-
-  // Scans actifs
-  try {
-    const inst = await fetch(`${ORCH}/instances`).then(r => r.json());
-    const active = (inst.instances || []).filter(i =>
-      !["done","error"].includes(i.status)
-    ).length;
-    if (active > 0) {
-      document.getElementById("activeScans").style.display = "block";
-      document.getElementById("activeScanCount").textContent = active;
-    }
-  } catch {}
+    const res = await fetch(`${ORCHESTRATOR}/config`);
+    const cfg = await res.json();
+    document.getElementById("vtKey").placeholder    = cfg.vt_api_key_set  ? "••••••••" : "Votre clé API VT…";
+    document.getElementById("haKey").placeholder    = cfg.ha_api_key_set  ? "••••••••" : "Votre clé API HA…";
+    if (document.getElementById("mbKey"))
+      document.getElementById("mbKey").placeholder  = cfg.mb_api_key_set  ? "••••••••" : "Votre clé API MB…";
+     if (document.getElementById("gsbKey"))
+      document.getElementById("gsbKey").placeholder = cfg.gsb_api_key_set ? "••••••••" : "Votre clé API GSB…";
+    document.getElementById("whitelist").value      = (cfg.domain_whitelist || []).join(", ");
+  } catch (e) {}
 }
+
+// Historique
+document.getElementById("btnHistory").addEventListener("click", (e) => {
+  e.preventDefault();
+  browser.windows.create({
+    url:    browser.runtime.getURL("popup/history.html"),
+    type:   "popup",
+    width:  580,
+    height: 600,
+  });
+});
 
 // Sauvegarder config
 document.getElementById("btnSave").addEventListener("click", async () => {
   const vt  = document.getElementById("vtKey").value.trim();
   const ha  = document.getElementById("haKey").value.trim();
-  const wl  = document.getElementById("whitelist").value.trim();
+  const mb  = document.getElementById("mbKey")  ? document.getElementById("mbKey").value.trim()  : "";
+  const gsb = document.getElementById("gsbKey") ? document.getElementById("gsbKey").value.trim() : "";
+  const wl  = document.getElementById("whitelist").value
+    .split(",").map(d => d.trim()).filter(Boolean);
+
+  const body = {};
+  if (vt) body.vt_api_key = vt;
+  if (ha) body.ha_api_key = ha;
+  if (mb)  body.mb_api_key  = mb;
+  if (gsb) body.gsb_api_key = gsb;
+  body.domain_whitelist = wl;
+
   try {
-    const r = await fetch(`${ORCH}/config`, {
+    const res = await fetch(`${ORCHESTRATOR}/config`, {
       method:  "POST",
-      headers: {"Content-Type": "application/json"},
-      body:    JSON.stringify({ vt_api_key: vt, ha_api_key: ha, domain_whitelist: wl }),
+      headers: { "Content-Type": "application/json" },
+      body:    JSON.stringify(body),
     });
-    if (r.ok) {
-      const msg = document.getElementById("savedMsg");
-      msg.style.display = "block";
-      setTimeout(() => { msg.style.display = "none"; }, 2500);
-      document.getElementById("vtKey").value = "";
-      document.getElementById("haKey").value = "";
-    }
-  } catch (e) {
-    alert("Erreur : orchestrateur inaccessible");
-  }
-});
-
-// Historique
-document.getElementById("btnHistory").addEventListener("click", () => {
-  browser.windows.create({
-    url:    browser.runtime.getURL("popup/history.html"),
-    type:   "popup",
-    width:  620,
-    height: 700,
-  });
-});
-
-// Tout effacer
-document.getElementById("btnClear").addEventListener("click", async () => {
-  if (!confirm("Effacer tout l'historique ?")) return;
-  try {
-    await fetch(`${ORCH}/history`, { method: "DELETE" });
-    ["statTotal","statClean","statSusp","statMal"].forEach(id => {
-      document.getElementById(id).textContent = "0";
-    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    document.getElementById("saveMsg").style.display = "block";
+    setTimeout(() => { document.getElementById("saveMsg").style.display = "none"; }, 2000);
+    document.getElementById("vtKey").value = "";
+    document.getElementById("haKey").value = "";
+    if (document.getElementById("mbKey"))  document.getElementById("mbKey").value  = "";
+    if (document.getElementById("gsbKey")) document.getElementById("gsbKey").value = "";
   } catch (e) {
     alert("Erreur : " + e.message);
   }

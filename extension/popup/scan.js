@@ -274,6 +274,54 @@ function renderReport(report) {
     return h;
   });
 
+  sc("PHISHING", function() {
+    const p = scanners.phishing;
+    if (!p || p.error) return { cls: "sc-na", text: "N/A" };
+    if (p.verdict === "MALICIOUS")  return { cls: "sc-infected", text: "Phishing detecte !" };
+    if (p.verdict === "SUSPICIOUS") return { cls: "sc-warn",     text: `Suspect (score ${p.phishing_score}/100)` };
+    if (p.urls_found === 0)         return { cls: "sc-na",       text: "Aucune URL" };
+    return { cls: "sc-clean", text: `${p.urls_found} URL(s) propres` };
+  }, function() {
+    const p = scanners.phishing;
+    if (!p || p.error) return `<span class="det-none">${p && p.error ? p.error : "Non disponible"}</span>`;
+    var h = `<div class="det-row"><span class="det-label">URLs trouvees :</span> ${p.urls_found || 0}</div>`;
+
+    if (p.gsb_threats && p.gsb_threats.length) {
+      h += `<div class="det-row" style="margin-top:6px"><span class="det-label">Google Safe Browsing :</span></div>`;
+      p.gsb_threats.forEach(function(t) {
+        h += `<div class="det-item" style="margin-left:8px">&#128680; ${t.threat_type} — ${t.url.substring(0,60)}...</div>`;
+      });
+    }
+    if (p.openphish_hits && p.openphish_hits.length) {
+      h += `<div class="det-row" style="margin-top:6px"><span class="det-label">OpenPhish blacklist :</span></div>`;
+      p.openphish_hits.forEach(function(d) {
+        h += `<div class="det-item" style="margin-left:8px">&#128680; ${d}</div>`;
+      });
+    }
+    if (p.brand_impersonation && p.brand_impersonation.length) {
+      h += `<div class="det-row" style="margin-top:6px"><span class="det-label">Imitation de marque :</span></div>`;
+      p.brand_impersonation.forEach(function(b) {
+        h += `<div class="det-warn" style="margin-left:8px">&#9888; ${b.domain} imite ${b.brand}</div>`;
+      });
+    }
+    if (p.typosquatting && p.typosquatting.length) {
+      h += `<div class="det-row" style="margin-top:6px"><span class="det-label">Typosquatting :</span></div>`;
+      p.typosquatting.forEach(function(t) {
+        h += `<div class="det-warn" style="margin-left:8px">&#9888; ${t.domain} ressemble a ${t.looks_like}</div>`;
+      });
+    }
+    if (p.phishing_keywords && p.phishing_keywords.length) {
+      h += `<div class="det-row" style="margin-top:6px"><span class="det-label">Mots-cles phishing :</span></div>`;
+      p.phishing_keywords.slice(0,8).forEach(function(k) {
+        h += `<div class="det-warn" style="margin-left:8px;font-family:monospace">${k}</div>`;
+      });
+    }
+    if (!p.gsb_threats.length && !p.openphish_hits.length && !p.brand_impersonation.length && !p.phishing_keywords.length) {
+      h += `<div class="det-row" style="margin-top:6px"><span class="det-none">Aucun indicateur de phishing detecte</span></div>`;
+    }
+    return h;
+  });
+
   sc("ARCHIVE", function() {
     const a = scanners.archive;
     if (!a) return { cls: "sc-na", text: "Non archive" };

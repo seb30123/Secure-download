@@ -144,7 +144,7 @@ class InstanceManager:
             cap_drop=["ALL"],
             cap_add=["SYS_PTRACE"],
             security_opt=security_opts,
-            environment={"PYTHONPATH": "/sandbox"},
+            environment={"PYTHONPATH": "/sandbox", "GSB_API_KEY": settings.GSB_API_KEY, "MB_API_KEY": settings.MB_API_KEY},
             restart_policy={"Name": "no"},
             command="sleep 7200",
         )
@@ -247,7 +247,7 @@ class InstanceManager:
 
         try:
             from cti_scanners import malwarebazaar
-            report["scanners"]["malwarebazaar"] = malwarebazaar.lookup(sha256)
+            report["scanners"]["malwarebazaar"] = malwarebazaar.lookup(sha256, settings.MB_API_KEY)
         except Exception as e:
             report["scanners"]["malwarebazaar"] = {"error": str(e)}
 

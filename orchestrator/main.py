@@ -28,9 +28,13 @@ async def lifespan(app: FastAPI):
     # Recharger les clés API persistées
     vt = db.load_config("VT_API_KEY")
     ha = db.load_config("HA_API_KEY")
+    mb = db.load_config("MB_API_KEY")
+    gsb = db.load_config("GSB_API_KEY")
     wl = db.load_config("DOMAIN_WHITELIST")
-    if vt: settings.VT_API_KEY = vt; logger.info("VT_API_KEY rechargée depuis DB")
-    if ha: settings.HA_API_KEY = ha; logger.info("HA_API_KEY rechargée depuis DB")
+    if vt:  settings.VT_API_KEY  = vt;  logger.info("VT_API_KEY rechargée depuis DB")
+    if ha:  settings.HA_API_KEY  = ha;  logger.info("HA_API_KEY rechargée depuis DB")
+    if mb:  settings.MB_API_KEY  = mb;  logger.info("MB_API_KEY rechargée depuis DB")
+    if gsb: settings.GSB_API_KEY = gsb; logger.info("GSB_API_KEY rechargée depuis DB")
     if wl: settings.DOMAIN_WHITELIST = [d.strip() for d in wl.split(",") if d.strip()]
     logger.info("Orchestrateur démarré.")
     yield
@@ -59,6 +63,8 @@ class UploadPayload(BaseModel):
 class ConfigPayload(BaseModel):
     vt_api_key:       str = ""
     ha_api_key:       str = ""
+    mb_api_key:       str = ""
+    gsb_api_key:      str = ""
     domain_whitelist: str = ""
 
 
@@ -74,6 +80,8 @@ def get_config():
     return {
         "vt_api_key_set":    bool(settings.VT_API_KEY),
         "ha_api_key_set":    bool(settings.HA_API_KEY),
+        "mb_api_key_set":    bool(settings.MB_API_KEY),
+        "gsb_api_key_set":   bool(settings.GSB_API_KEY),
         "domain_whitelist":  settings.DOMAIN_WHITELIST,
         "max_file_size_mb":  settings.MAX_FILE_SIZE // (1024 * 1024),
         "container_timeout": settings.CONTAINER_TIMEOUT,
@@ -90,6 +98,14 @@ def set_config(payload: ConfigPayload):
         settings.HA_API_KEY = payload.ha_api_key
         db.save_config("HA_API_KEY", payload.ha_api_key)
         logger.info("HA_API_KEY sauvegardée")
+    if payload.mb_api_key:
+        settings.MB_API_KEY = payload.mb_api_key
+        db.save_config("MB_API_KEY", payload.mb_api_key)
+        logger.info("MB_API_KEY sauvegardée")
+    if payload.gsb_api_key:
+        settings.GSB_API_KEY = payload.gsb_api_key
+        db.save_config("GSB_API_KEY", payload.gsb_api_key)
+        logger.info("GSB_API_KEY sauvegardée")
     if payload.domain_whitelist is not None:
         settings.DOMAIN_WHITELIST = [
             d.strip() for d in payload.domain_whitelist.split(",") if d.strip()
