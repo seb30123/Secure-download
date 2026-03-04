@@ -207,6 +207,18 @@ def run(url, filename, skip_download, cookies, referer, user_agent):
         except Exception as e:
             report["scanners"]["clamav"] = {"error": str(e), "infected": False}
 
+
+        # Remonter les matches YARA de l'archive dans scanners.yara
+        arch = report["scanners"].get("archive", {})
+        yara_matches = []
+        for sf in arch.get("files_suspicious", []):
+            for rule in sf.get("rules", []):
+                yara_matches.append({"rule": rule, "tags": [], "meta": {}})
+        if not arch.get("error"):
+            report["scanners"]["yara"] = {
+                "infected": len(yara_matches) > 0,
+                "matches":  yara_matches,
+            }
         report["verdict"], report["score"] = compute_verdict(report)
         logger.info(f"Verdict: {report['verdict']} (score={report['score']})")
         _save(report)
