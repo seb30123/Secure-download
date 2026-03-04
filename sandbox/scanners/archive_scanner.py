@@ -19,7 +19,7 @@ MAX_FILES      = 200
 MAX_FILE_SIZE  = 50  * 1024 * 1024   # 50 MB
 MAX_TOTAL_SIZE = 500 * 1024 * 1024   # 500 MB
 MAX_DEPTH      = 2
-YARA_MAX_FILES = 20
+YARA_MAX_FILES = 2000  # Tous les fichiers — YARA est rapide (pattern matching pur)
 
 DANGEROUS_EXTENSIONS = {
     ".exe", ".dll", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".jse",
@@ -207,10 +207,11 @@ def scan(archive_path, depth=0):
         logger.warning(f"ClamAV archive: {clam['error']}")
     result["files_infected"] = clam["infected"]
 
-    # 2. YARA : uniquement sur fichiers dangereux (CIBLE)
+    # 2. YARA : tous les fichiers < 10 MB (YARA = pattern matching pur, rapide)
+    YARA_SIZE_LIMIT = 10 * 1024 * 1024  # ignorer fichiers > 10 MB
     yara_targets = [
         f for f in all_files
-        if os.path.splitext(f)[1].lower() in DANGEROUS_EXTENSIONS
+        if os.path.getsize(f) <= YARA_SIZE_LIMIT
     ][:YARA_MAX_FILES]
     if yara_targets:
         result["files_suspicious"] = _yara_scan_files(yara_targets, EXTRACT_DIR)
