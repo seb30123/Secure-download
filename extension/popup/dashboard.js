@@ -57,7 +57,7 @@ document.getElementById("btnSave").addEventListener("click", async () => {
   const mb  = document.getElementById("mbKey")  ? document.getElementById("mbKey").value.trim()  : "";
   const gsb = document.getElementById("gsbKey") ? document.getElementById("gsbKey").value.trim() : "";
   const wl  = document.getElementById("whitelist").value
-    .split(",").map(d => d.trim()).filter(Boolean);
+    .split(",").map(d => d.trim()).filter(Boolean).join(",");
 
   const body = {};
   if (vt) body.vt_api_key = vt;
