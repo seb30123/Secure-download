@@ -193,6 +193,15 @@ class InstanceManager:
             size_out = container.exec_run("stat -c%s /sandbox/workdir/target")
             logger.info(f"[{download_id}] Fichier écrit: {size_out.output.decode().strip()} bytes")
 
+            # Sauvegarder une copie temporaire pour le phishing scanner (côté hôte)
+            import tempfile, pathlib
+            tmp_dir  = pathlib.Path(tempfile.gettempdir()) / "securedownload_phishing"
+            tmp_dir.mkdir(exist_ok=True)
+            tmp_file = tmp_dir / f"{download_id}_{filename}"
+            tmp_file.write_bytes(file_bytes)
+            with self._lock:
+                self.instances[download_id]["_phishing_filepath"] = str(tmp_file)
+
             self._disconnect_network(container)
             self._set_status(download_id, "scanning")
 
@@ -217,6 +226,10 @@ class InstanceManager:
             sha256 = report.get("hashes", {}).get("sha256", "")
             if sha256:
                 self._run_cti(report, sha256)
+
+            # Phishing scanner côté orchestrateur (a accès réseau, contrairement au sandbox)
+            phishing_fp = self.instances[download_id].get("_phishing_filepath", "")
+            self._run_phishing(report, phishing_fp)
 
             report["verdict"], report["score"] = _compute_verdict(report)
             logger.info(f"[{download_id}] Verdict: {report['verdict']} (score={report['score']})")
@@ -259,6 +272,43 @@ class InstanceManager:
                 report["scanners"]["hybrid_analysis"] = {"error": str(e)}
         else:
             report["scanners"]["hybrid_analysis"] = {"error": "Clé manquante"}
+
+    def _run_phishing(self, report: dict, filepath: str = ""):
+        """Lance le scanner phishing côté orchestrateur (réseau disponible)."""
+        import sys
+        orchestrator_dir = os.path.dirname(__file__)
+        sandbox_dir      = os.path.join(os.path.dirname(orchestrator_dir), "sandbox")
+        for d in [orchestrator_dir, sandbox_dir, os.path.join(sandbox_dir, "scanners")]:
+            if d not in sys.path:
+                sys.path.insert(0, d)
+
+        # Récupérer le chemin du fichier original depuis le rapport
+        # filepath passé en paramètre (copie temporaire sur l'hôte)
+        if not filepath or not os.path.exists(filepath):
+            report["scanners"]["phishing"] = {"error": "Fichier non disponible côté orchestrateur", "urls_found": 0, "verdict": "CLEAN"}
+            return
+
+        try:
+            import importlib.util as _ilu
+            _pp  = os.path.join(os.path.dirname(__file__), "scanners", "phishing_scanner.py")
+            _sp  = _ilu.spec_from_file_location("phishing_scanner", _pp)
+            _mod = _ilu.module_from_spec(_sp)
+            _sp.loader.exec_module(_mod)
+            PhishingScanner = _mod.PhishingScanner
+            gsb_key = getattr(settings, "GSB_API_KEY", "")
+            result  = PhishingScanner(filepath, gsb_key).analyze()
+            report["scanners"]["phishing"] = result
+            logger.info(f"Phishing scan: {result.get('verdict')} (score={result.get('phishing_score',0)}, urls={result.get('urls_found',0)})")
+        except Exception as e:
+            logger.warning(f"Phishing scanner: {e}")
+            report["scanners"]["phishing"] = {"error": str(e), "urls_found": 0, "verdict": "CLEAN"}
+        finally:
+            # Nettoyage fichier temporaire
+            try:
+                if filepath and os.path.exists(filepath):
+                    os.remove(filepath)
+            except Exception:
+                pass
 
     def get_instance(self, download_id: str) -> dict:
         return self.instances.get(download_id)
