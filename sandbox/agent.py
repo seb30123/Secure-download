@@ -275,7 +275,7 @@ def run(url, filename, skip_download, cookies, referer, user_agent):
 
     # Phishing scanner
     try:
-        from scanners.phishing_scanner import PhishingScanner
+        from orchestrator.scanners.phishing_scanner import PhishingScanner
         gsb_key = os.environ.get("GSB_API_KEY", "").strip()
         report["scanners"]["phishing"] = PhishingScanner(TARGET, gsb_key).analyze()
     except Exception as e:
